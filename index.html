@@ -648,7 +648,9 @@ object-fit:contain;opacity:1;margin:0 auto -6px;filter:drop-shadow(0 6px 10px rg
    超出最大級距者需個別報價。盒裝／大型物品另加 NT$30~50。 */
 var PRICE_TABLE = [[429,180],[539,220],[649,250],[869,330],[979,350],[1089,400],
                    [1309,490],[1419,530],[1639,600],[1969,700],[2519,890]];
-var BULKY_ADD = [30,50];
+var BULKY_ADD = [null,null];        // 盒裝／大型物品加價（台幣）；正式模式讀 home.shop.bulky_add_min／max，null 就不顯示
+function bulkyText(){ const [a,b]=BULKY_ADD; if(a==null&&b==null) return "";
+  return `盒裝／大型物品另加 NT$${a!=null&&b!=null&&a!==b?`${nf(a)}～${nf(b)}`:nf(a!=null?a:b)}。`; }
 function twdOf(jpyTaxed){
   for(const [j,t] of PRICE_TABLE) if(jpyTaxed<=j) return t;
   return null;                       // 超出級距 → 需人工報價
@@ -749,8 +751,18 @@ var INV_ST = { pending:{t:"待開立",c:"grey"}, issued:{t:"已開立",c:"pine"}
                void:{t:"已作廢",c:"beni"}, allowance:{t:"已折讓",c:"gold"} };
 
 var SHOP = { name:"HEEEHABABY", bankName:"華南銀行", bankCode:"008", bankHolder:"",
-             bankAccount:"000000000000", payDeadlineDays:2,
+             bankAccount:"000000000000", payDeadlineDays:2, stmtDays:null, nextStmt:null,
              showTrip:null };   // 首頁團卡：true 一律顯示、false 一律隱藏、null 依有沒有開團自動（合約 v1.5.2）
+/* 結算日：後台 home.shop.statement_days（"1,16"、"15,月底"、陣列都吃）→「每月 1 日、16 日」；沒有就回空字串 */
+function stmtDaysText(){
+  const v=SHOP.stmtDays; if(v==null||v==="") return "";
+  const list=(Array.isArray(v)?v:String(v).split(/[,，、\/\s]+/)).map(x=>String(x).trim()).filter(Boolean);
+  const t=list.map(x=>/^(月底|end|last|eom|-1)$/i.test(x)?"月底":/^\d+$/.test(x)?`${parseInt(x,10)} 日`:x);
+  return t.length?`每月 ${t.join("、")}`:"";
+}
+/* 付款期限：後台沒設定（null）時不要出現「null 天」 */
+function hasPayDays(){ const n=SHOP.payDeadlineDays; return n!=null&&n!==""&&!isNaN(n); }
+function payDL(){ return hasPayDays()?`收到後 ${SHOP.payDeadlineDays} 天內完成轉帳`:"請盡快完成轉帳"; }
 var FX = { cvs:70, home:120 };
 /* 滿額免運門檻（台幣），null = 這種取貨方式沒有免運。看單張訂單的商品小計（不含運費），
    還沒定價的品項以 0 計；實收運費以結帳回傳的 ship_fee_twd 為準（合約 v1.3） */
@@ -900,12 +912,12 @@ function fmtDate(iso){ if(!iso) return ""; const d=new Date(iso); return `${d.ge
 function fmtDue(iso){ return iso?fmtTs(iso)+" 前":"期限內"; }
 var M={
   batch:(b)=>({code:b.batch,name:b.name,region:b.region||"",closeAt:new Date(b.close_at),
-    buyAt:b.buy_at||"",backAt:b.back_at||"",shipAt:b.ship_at||"",joined:b.joined||0,stage:b.stage||0}),
+    buyAt:b.buy_at||"",backAt:b.back_at||"",shipAt:b.ship_at||"",joined:b.joined||0,stage:typeof b.stage==="number"?b.stage:null}),
   /* v1.6：照上架日期分組（listed_at，舊後端沒有時退回截止日）；images 最多 4 張；sizes 為 null 表示不用選 */
   bc:(b)=>{ const closed=b.deadline_at?new Date(b.deadline_at)<=new Date():(!b.open&&b.remaining>0);
     const imgs=(Array.isArray(b.images)&&b.images.length?b.images:(b.image_url?[b.image_url]:[])).slice(0,4);
     return {day:b.listed_at?ymdTW(b.listed_at):b.deadline_at?ymdTW(b.deadline_at):"",no:b.send_id,n:b.name,e:"🛍️",jpy:b.jpy_taxed,p:b.price_twd,
-    qty:b.quantity,left:b.remaining,closed,deadline:closed?"已截止":(b.deadline_at?fmtTs(b.deadline_at):""),note:b.note||"",at:"",hot:false,
+    qty:b.quantity,left:b.remaining,closed,deadline:closed?"已截止":(b.deadline_at?fmtTs(b.deadline_at):""),dl:b.deadline_at?new Date(b.deadline_at).getTime():null,note:b.note||"",at:"",hot:false,
     img:imgs[0]||null,imgs,sizes:Array.isArray(b.sizes)&&b.sizes.length?b.sizes.map(String):null}; },
   cart:(c)=>{ const src=c.source==="reorder"?"text":c.source;
     return {k:"S"+c.cart_id,cid:c.cart_id,src,ref:src==="broadcast"?c.ref:(c.ref||c.cart_id),n:c.name,nja:c.name_ja||"",
@@ -1108,7 +1120,7 @@ function landing(){
     <div class="feat">
       <div><span class="e">📣</span><div><b>跟團喊單</b><span>現場連線開賣，喊單即保留，數量不超賣</span></div></div>
       <div><span class="e">📷</span><div><b>拍照下單</b><span>拍下商品或價格標籤，自動辨識品名與價格</span></div></div>
-      <div><span class="e">🧾</span><div><b>半月結帳</b><span>每月 15 日、月底各一張對帳單，信用卡、轉帳都可以</span></div></div>
+      <div><span class="e">🧾</span><div><b>合併結帳</b><span>${stmtDaysText()?stmtDaysText()+"各一張對帳單":"定期把訂單合併成一張對帳單"}，信用卡、轉帳都可以</span></div></div>
     </div>
     <button class="btn-line" onclick="startLogin()">使用 LINE 帳號登入</button>
     <p class="privacy">登入只會取得你的 LINE 名稱與大頭貼，用來辨識你的訂單；<br>不會取得手機號碼、Email，也不會代你發訊息。</p>
@@ -1343,23 +1355,11 @@ async function boot(){
       const [home,me,cart,wishes,orders,st]=await Promise.all([
         API.home(),API.profile(),API.cartList(),API.wishList(),API.orderList(),API.stmtList()]);
       M.me(me);
-      TRIP=home.batch?M.batch(home.batch):{code:"",name:"目前沒有開放中的團",region:"下一團開放時會在聊天室通知",
-        closeAt:new Date(0),buyAt:"—",backAt:"—",shipAt:"—",joined:0,orders:0,stage:0};
-      if(home.shop.ship_fee) Object.assign(FX,home.shop.ship_fee);   // 運費以後台設定為準
-      if(home.shop.ship_free) Object.assign(SHIP_FREE,home.shop.ship_free);
-      SHOP.showTrip = typeof home.shop.show_trip_card==="boolean" ? home.shop.show_trip_card : null;
-      PRICE_TABLE=home.price_table.map(r=>[r.jpy_taxed_max,r.twd]);
-      Object.assign(SHOP,{name:home.shop.name,bankName:home.shop.bank_name,bankCode:home.shop.bank_code,
-        bankAccount:home.shop.bank_account,bankHolder:home.shop.bank_holder||"",payDeadlineDays:home.shop.payment_deadline_days});
-      DB.broadcast=home.broadcast.map(M.bc);
-      DB.me.waitlist=home.broadcast.filter(b=>b.waitlisted).map(b=>b.send_id);
-      S.cart=cart.map(M.cart);
-      S.cart.filter(l=>l.src==="broadcast").forEach(l=>{ const b=DB.broadcast.find(x=>x.no===l.ref); l.max=l.q+(b?b.left:0); });
+      applyHome(home);
+      applyCart(cart);
       DB.wishes=wishes.map(M.wish);
       DB.orders=orders.map(M.order);
       DB.stmts=st.statements.map(M.stmt);
-      SHOP.nextStmt=home.shop.next_statement_date||null;
-      INBOX.unread=home.todo&&typeof home.todo.inbox_unread==="number"?home.todo.inbox_unread:null;
       /* v1.6 寄送申請：舊後端沒有這支時安靜略過，不擋開機 */
       try{ DB.shipReqs=await req("/ship-requests/list"); SHIP_OK=true; }catch(_){ DB.shipReqs=[]; SHIP_OK=false; }
       /* v1.8 結帳偏好：舊後端沒有這支時安靜略過 */
@@ -1376,8 +1376,62 @@ async function boot(){
   document.body.classList.remove("guest");
   const nav=$(".tabs"); if(nav) nav.style.display="";   // 從維護或載入失敗畫面恢復
   render();
+  SYNC.ready=true; SYNC.at=Date.now();
   if(!(S.tab==="wish"&&S.wishView==="wall")) preloadBoard();   // 首頁許願牆入口要顯示則數
 }
+/* /home/summary 套進畫面用的設定（開機、回到前景、付款前都走這裡） */
+function applyHome(home){
+  if(!home||!home.shop) return;
+  TRIP=home.batch?M.batch(home.batch):{code:"",name:"目前沒有開放中的團",region:"下一團開放時會在聊天室通知",
+    closeAt:new Date(0),buyAt:"",backAt:"",shipAt:"",joined:0,orders:0,stage:null};
+  if(home.shop.ship_fee) Object.assign(FX,home.shop.ship_fee);   // 運費以後台設定為準
+  if(home.shop.ship_free) Object.assign(SHIP_FREE,home.shop.ship_free);
+  SHOP.showTrip = typeof home.shop.show_trip_card==="boolean" ? home.shop.show_trip_card : null;
+  if(Array.isArray(home.price_table)) PRICE_TABLE=home.price_table.map(r=>[r.jpy_taxed_max,r.twd]);
+  Object.assign(SHOP,{name:home.shop.name,bankName:home.shop.bank_name,bankCode:home.shop.bank_code,
+    bankAccount:home.shop.bank_account,bankHolder:home.shop.bank_holder||"",payDeadlineDays:home.shop.payment_deadline_days,
+    stmtDays:home.shop.statement_days!=null?home.shop.statement_days:null,nextStmt:home.shop.next_statement_date||null});
+  BULKY_ADD=[home.shop.bulky_add_min!=null?home.shop.bulky_add_min:null,home.shop.bulky_add_max!=null?home.shop.bulky_add_max:null];
+  if(Array.isArray(home.broadcast)){
+    DB.broadcast=home.broadcast.map(M.bc);
+    DB.me.waitlist=home.broadcast.filter(b=>b.waitlisted).map(b=>b.send_id);
+  }
+  INBOX.unread=home.todo&&typeof home.todo.inbox_unread==="number"?home.todo.inbox_unread:null;
+  if(S.cart) S.cart.filter(l=>l.src==="broadcast").forEach(l=>{ const b=DB.broadcast.find(x=>x.no===l.ref); l.max=l.q+(b?b.left:0); });
+}
+/* 購物車：後端清單為準，但還在送出中（還沒拿到 cart_id）的品項保留；本機剛拍的照片沿用 */
+function applyCart(cart){
+  const old=S.cart||[], pending=old.filter(l=>!l.cid);
+  S.cart=(cart||[]).map(c=>{ const m=M.cart(c), o=old.find(x=>x.cid===m.cid);
+    if(o){ m.k=o.k; if(!m.img&&o.img) m.img=o.img; } return m; }).concat(pending);
+  S.cart.filter(l=>l.src==="broadcast").forEach(l=>{ const b=DB.broadcast.find(x=>x.no===l.ref); l.max=l.q+(b?b.left:0); });
+}
+/* 頁面開著也要跟上店家的修改：回到前景、切到首頁／逛連線／我的訂單時重抓（30 秒節流）；失敗安靜略過 */
+var SYNC={ready:false,at:0,busy:null,gap:30000};
+function syncAll(force){
+  if(CFG.mock||!SYNC.ready) return Promise.resolve(false);
+  if(SYNC.busy) return SYNC.busy;
+  if(!force&&Date.now()-SYNC.at<SYNC.gap) return Promise.resolve(false);
+  SYNC.at=Date.now();
+  const q=path=>req(path,{retry:0});         // 背景重抓不跳錯誤提示
+  SYNC.busy=Promise.allSettled([q("/home/summary"),q("/cart/list"),q("/orders/list"),q("/statements/list")]).then(([h,c,o,t])=>{
+    let changed=false;
+    try{ if(h.status==="fulfilled"){ applyHome(h.value); changed=true; } }catch(_){}
+    try{ if(c.status==="fulfilled"){ applyCart(c.value); changed=true; } }catch(_){}
+    try{ if(o.status==="fulfilled"){ DB.orders=o.value.map(M.order); changed=true; } }catch(_){}
+    try{ if(t.status==="fulfilled"&&t.value&&t.value.statements){ DB.stmts=t.value.statements.map(M.stmt); changed=true; } }catch(_){}
+    if(changed){ syncBadge(); render(); }
+    return changed;
+  }).catch(()=>false).finally(()=>{ SYNC.busy=null; });
+  return SYNC.busy;
+}
+/* 付款、結帳確認前一定先拿最新的匯款帳號、運費、付款期限（不節流）；最多等 5 秒，失敗就用手上的 */
+function freshHome(){
+  if(CFG.mock||!SYNC.ready) return Promise.resolve(false);
+  const get=req("/home/summary",{retry:0}).then(h=>{ applyHome(h); return true; }).catch(()=>false);
+  return Promise.race([get,wait(5000).then(()=>false)]);
+}
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") syncAll(); });
 var wait = ms => new Promise(r=>setTimeout(r,ms));
 
 /* 團（採買行程）— 把散落的下單行為收攏成一次行程，方便收單、集運與結算 */
@@ -1558,7 +1612,7 @@ S={tab:"home",cat:"全部",q:"",cart:[],open:new Set(),showAll:false,
 seed();
 INBOX.unread=DB.inbox.filter(x=>!x.read).length;
 if(CFG.mock){ PREFS=DB.prefs; applyPrefs(); }
-if(CFG.mock) Object.assign(SHIP_FREE,{cvs:2500,home:4500});   // 示範資料；正式模式一律用後端 home.shop.ship_free
+if(CFG.mock){ Object.assign(SHIP_FREE,{cvs:2500,home:4500}); SHOP.stmtDays="15,月底"; BULKY_ADD=[30,50]; }   // 示範資料；正式模式一律用後端 home.shop.ship_free
 DB.broadcast.forEach(b=>{ if(!b.img&&b.imgs&&b.imgs.length) b.img=b.imgs[0]; });
 
 /* ---------- 工具 ---------- */
@@ -1586,7 +1640,8 @@ function syncBadge(pop){
     const b=$(s);if(!b)return;b.textContent=v;b.style.display=v?"grid":"none";
     if(pop&&v&&(s==="#cartBadge"||s==="#tabBadge")){b.classList.remove("pop");void b.offsetWidth;b.classList.add("pop");}});
 }
-function go(t){S.tab=t;S.mergeSel.clear();$("#phone").scrollTop=0;try{window.scrollTo(0,0)}catch(e){};render();}
+function go(t){S.tab=t;S.mergeSel.clear();$("#phone").scrollTop=0;try{window.scrollTo(0,0)}catch(e){};render();
+  if(t==="home"||t==="live"||t==="orders") syncAll();}
 
 /* ---------- 圖片放大 ---------- */
 var _lbZoom=1;
@@ -1895,7 +1950,8 @@ async function savePrefs(){
 }
 function setPick(v){S.pick=v;render();}
 function setInv(v){S.inv=v;render();}
-function reviewOrder(){
+async function reviewOrder(){
+  await freshHome();                 // 運費、免運門檻、匯款資訊以店家最新設定為準
   const C=S.cart.filter(l=>l.st!=="pending");
   if(!C.length){ toast("請先確認購物車裡的品項"); return; }
   if(S.inv==="tax"&&!/^\d{8}$/.test(S.taxId)){toast("統一編號需為 8 碼數字");return;}
@@ -1918,7 +1974,7 @@ function reviewOrder(){
       ${S.note?`<div class="sumrow"><span>備註</span><span style="text-align:right;max-width:62%">${esc(S.note)}</span></div>`:""}
     </div>
     <p class="tiny" style="margin:10px 2px 0;color:var(--beni);line-height:1.7">
-      送出後由小幫手現場確認，確認後計入每月 15 日／月底的對帳單。</p>`,
+      送出後由小幫手現場確認，確認後計入${stmtDaysText()?stmtDaysText()+"的":"下一張"}對帳單。</p>`,
     `<button class="btn primary block" onclick="checkout()">確認送出・NT$${nf(sub+ship)}</button>`);
 }
 function checkout(){
@@ -1988,7 +2044,7 @@ function reorder(id){
     n:it.n,e:it.e,jpy:it.jpy||null,p:it.jpy?twdOf(it.jpy):null,q:it.q,max:99,
     conf:"high",st:"pending",note:"再買一次"}; S.cart.push(line);
     API.cartAddText({name:it.n,jpy_taxed:it.jpy||null,qty:it.q,note:"再買一次",source:"reorder"})
-      .then(r=>{ if(r&&r.cart_id) line.cid=r.cart_id; })
+      .then(r=>{ if(r&&r.cart_id){ line.cid=r.cart_id; takeCartResp(line,r); render(); } })
       .catch(()=>{ S.cart=S.cart.filter(x=>x!==line); syncBadge(); render(); }); });
   syncBadge(true); go("cart"); toast(`已加入 ${o.items.length} 筆，確認後送出`);
 }
@@ -2372,8 +2428,8 @@ function terms(){
     <b style="color:var(--ink)">國際運費</b><br>商品報價皆已包含國際運費。<br><br>
     <b style="color:var(--ink)">超商取貨</b><br>包裹到店後請於 7 日內取件，逾期將退回並酌收回運費。<br><br>
     <b style="color:var(--ink)">瑕疵處理</b><br>請於取貨後 3 日內提供完整開箱影片。日本境內版商品無台灣代理商保固。詳見「退換貨說明」。<br><br>
-    <b style="color:var(--ink)">結算與付款</b><br>每月 15 日、月底彙整成對帳單，收到後 ${SHOP.payDeadlineDays} 天內完成轉帳，並回報帳號後五碼。<br><br>
-    <b style="color:var(--ink)">價格計算</b><br>售價依價目表級距對照日本「税込価格」，超出級距者個別報價。</div>`);
+    <b style="color:var(--ink)">結算與付款</b><br>${stmtDaysText()||"店家定期"}彙整成對帳單，${payDL()}，並回報帳號後五碼。<br><br>
+    <b style="color:var(--ink)">價格計算</b><br>售價依價目表級距對照日本「税込価格」，超出級距者個別報價。${bulkyText()}</div>`);
 }
 /* 退換貨說明：業主確認單條款 1 備註補充的文字。「不適用七天鑑賞期」建議上線前請律師確認 */
 function returns(){
@@ -2425,7 +2481,12 @@ function tripCount(){
     <div class="cbox"><b>${pad(hh)}</b><span>時</span></div>
     <div class="cbox"><b>${pad(mm)}</b><span>分</span></div>
     <div class="cbox"><b>${pad(ss)}</b><span>秒</span></div>
-    <div class="cbox" style="flex:1.5"><b>${TRIP.joined}</b><span>人已下單</span></div>`;
+    ${TRIP.joined>0?`<div class="cbox" style="flex:1.5"><b>${TRIP.joined}</b><span>人已下單</span></div>`:""}`;
+}
+/* 可喊單商品裡最早截止的時間（後端給 deadline_at 就照時間排，沒有就用第一筆的文字） */
+function liveSoonest(list){
+  const t=list.filter(b=>b.dl).sort((a,b)=>a.dl-b.dl)[0];
+  return t?t.deadline:(list.find(b=>b.deadline)||{}).deadline||"";
 }
 function vHome(){
   const unpaid=DB.stmts.filter(t=>t.pay!=="已核對");
@@ -2436,7 +2497,7 @@ function vHome(){
   return `<div class="wrap"><div class="hg"><div class="hg-main">
     ${unpaid.length?`<button class="todo" style="width:100%;text-align:left" onclick="S.oFilter='stmt';go('orders')">
       <span style="font-size:19px">🧾</span>
-      <span><b>${unpaid.length} 張對帳單待付款</b><br><span class="tiny" style="opacity:.85">收到後 ${SHOP.payDeadlineDays} 天內完成轉帳</span></span>
+      <span><b>${unpaid.length} 張對帳單待付款</b><br><span class="tiny" style="opacity:.85">${payDL()}</span></span>
       <span class="ar">›</span></button>`:""}
     ${pend.length?`<button class="todo" style="width:100%;text-align:left;background:var(--gold)" onclick="go('cart')">
       <span style="font-size:19px">❓</span>
@@ -2450,17 +2511,17 @@ function vHome(){
     ${!tripVisible()?"":`<section class="trip" data-trip="open">
       <div class="code">本次採買行程　${TRIP.code}</div>
       <h1>${TRIP.name}</h1>
-      <div class="sub">${TRIP.region}・實體店面現場採買</div>
+      <div class="sub">${TRIP.region?esc(TRIP.region)+"・":""}實體店面現場採買</div>
       <div class="count" id="tripCount">${tripCount()}</div>
-      <details class="dark" ${S.open.has("sched")?"open":""} ontoggle="fold('sched',this.open)">
-        <summary>行程時間表與目前進度</summary>
-        <div class="foot" style="padding-top:10px">
-          <span>${TRIP.buyAt} 採買</span><span>${TRIP.backAt} 回台</span><span>${TRIP.shipAt} 起出貨</span></div>
-        <div class="steps dk">${TRIP_STAGE.map((t,i)=>`<div class="step ${i<TRIP.stage?"done":i===TRIP.stage?"now done":""}">
-          <div class="dot"></div><em>${t}</em></div>`).join("")}</div>
+      ${TRIP.buyAt||TRIP.backAt||TRIP.shipAt||TRIP.stage!=null?`<details class="dark" ${S.open.has("sched")?"open":""} ontoggle="fold('sched',this.open)">
+        <summary>${TRIP.stage!=null?"行程時間表與目前進度":"行程時間表"}</summary>
+        ${TRIP.buyAt||TRIP.backAt||TRIP.shipAt?`<div class="foot" style="padding-top:10px">
+          ${TRIP.buyAt?`<span>${esc(TRIP.buyAt)} 採買</span>`:""}${TRIP.backAt?`<span>${esc(TRIP.backAt)} 回台</span>`:""}${TRIP.shipAt?`<span>${esc(TRIP.shipAt)} 起出貨</span>`:""}</div>`:""}
+        ${TRIP.stage!=null?`<div class="steps dk">${TRIP_STAGE.map((t,i)=>`<div class="step ${i<TRIP.stage?"done":i===TRIP.stage?"now done":""}">
+          <div class="dot"></div><em>${t}</em></div>`).join("")}</div>`:""}
         <div class="tiny" style="opacity:.7;margin-top:8px;line-height:1.7">
           收單截止後仍可下單，但會併入下一次行程。</div>
-      </details>
+      </details>`:""}
       <button class="sharebtn" onclick="shareTrip()">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>
         把這團分享給朋友</button>
@@ -2470,8 +2531,8 @@ function vHome(){
     <div class="h2">📣 今日連線行程 <span class="pill beni" style="margin-left:4px">進行中</span></div>
     <div class="livebar" onclick="go('live')" style="cursor:pointer">
       <span class="ldot"></span>
-      <span style="flex:1;text-align:left"><b>${esc(LIVE.title)}</b>
-        <br><span class="tiny" style="opacity:.88">${openBC.length} 項可喊・${esc(openBC[0].deadline)} 截止</span></span>
+      <span style="flex:1;text-align:left"><b>${CFG.mock?esc(LIVE.title):"現在可以喊單"}</b>
+        <br><span class="tiny" style="opacity:.88">${openBC.length} 項可喊${liveSoonest(openBC)?`・最近 ${esc(liveSoonest(openBC))} 截止`:""}</span></span>
       <span class="ar">›</span></div>
     <div style="height:11px"></div>
     <div class="ltgrid">${openBC.slice(0,2).map(liveTile).join("")}</div>
@@ -2607,8 +2668,19 @@ function submitText(){
   const line={k:"T"+Date.now(),src:"text",ref:"TXT"+Date.now(),n,e:"✏️",jpy,
     p:jpy?twdOf(jpy):null,q,max:99,conf:"high",st:"pending",note:$("#tnote").value.trim()};
   S.cart.push(line); syncBadge(true); closeSheet(); go("cart"); toast("已加入，確認後送出");
-  API.cartAddText({name:n,jpy_taxed:jpy,qty:q,note:line.note}).then(r=>{ if(r&&r.cart_id) line.cid=r.cart_id; })
+  API.cartAddText({name:n,jpy_taxed:jpy,qty:q,note:line.note}).then(r=>{ if(r&&r.cart_id){ line.cid=r.cart_id; takeCartResp(line,r); render(); } })
     .catch(()=>{ S.cart=S.cart.filter(x=>x.k!==line.k); syncBadge(); render(); });
+}
+/* 後端回的購物車品項蓋掉前台估的值（單價以後端價目表為準） */
+function takeCartResp(l,r){
+  if(r.price_twd!==undefined) l.p=r.price_twd;
+  if(r.jpy_taxed!==undefined) l.jpy=r.jpy_taxed;
+  if(r.name) l.n=r.name;
+  if(r.qty) l.q=r.qty;
+  if(r.status) l.st=r.status;
+  if(r.note!==undefined&&r.note!==null) l.note=r.note;
+  if(r.ai_confidence) l.conf=r.ai_confidence;
+  if(r.image_url) l.img=r.image_url;
 }
 function confirmLine(k){
   const l=S.cart.find(x=>x.k===k); if(!l)return;
@@ -2634,12 +2706,14 @@ function editLine(k){
 function saveLine(k){
   const l=S.cart.find(x=>x.k===k);
   const n=$("#en").value.trim(); if(!n){toast("商品名稱不能空白");return;}
+  const prev={n:l.n,jpy:l.jpy,p:l.p,q:l.q,note:l.note,st:l.st,conf:l.conf};
   l.n=n; l.jpy=parseInt($("#ej").value||"0",10)||null; l.p=l.jpy?twdOf(l.jpy):null;
   l.q=Math.max(1,parseInt($("#eq").value||"1",10)); l.note=$("#enote").value.trim();
   l.st="confirmed"; l.conf="high";
   closeSheet(); render(); toast("已更新並確認");
   if(l.cid) API.cartUpdate({cart_id:l.cid,name:l.n,jpy_taxed:l.jpy,qty:l.q,note:l.note})
-    .then(r=>{ if(r&&typeof r.price_twd!=="undefined"){ l.p=r.price_twd; render(); } }).catch(()=>{});
+    .then(r=>{ if(r&&typeof r.price_twd!=="undefined"){ l.p=r.price_twd; render(); } })
+    .catch(()=>{ Object.assign(l,prev); render(); toast("修改沒有存到，已還原，請再試一次",2600); });
 }
 
 /* ---------- 購物車 ---------- */
@@ -2703,7 +2777,7 @@ function vCart(){
       <div class="sumrow total"><span>目前小計</span><span>NT$${nf(sub+ship)}</span></div></div>
     <p class="tiny dim" style="margin:9px 2px 0;line-height:1.75">
       送出後由小幫手在現場確認商品與價格，確認後計入對帳單。<br>
-      每月 15 日、月底結算，收到對帳單後 ${SHOP.payDeadlineDays} 天內完成轉帳。</p>
+      ${stmtDaysText()||"店家定期"}結算，${hasPayDays()?`收到對帳單後 ${SHOP.payDeadlineDays} 天內完成轉帳`:"收到對帳單請盡快完成轉帳"}。</p>
     <button class="btn primary block" style="margin-top:12px" onclick="reviewOrder()">下一步・確認訂單</button>
     <button class="btn quiet block" style="margin-top:9px" onclick="go('home')">繼續下單</button></div></div></div>`}`;
 }
@@ -3267,7 +3341,7 @@ function vStmt(){
       <div class="tiny dim">每一次結算、付款和發票紀錄都在這裡</div></div></div>
     ${unbilled.length?`<div class="alert gold">
       <b>尚未結算 ${unbilled.length} 筆・NT$${nf(sum)}</b><br>
-      ${SHOP.nextStmt?`下次結算日 <b>${esc(SHOP.nextStmt)}</b>，`:"每月 15 日、月底結算，"}結算後會推播對帳單給你。
+      ${SHOP.nextStmt?`下次結算日 <b>${esc(SHOP.nextStmt)}</b>，結算後會推播對帳單給你。`:"店家結算後會推播對帳單給你。"}
       <div class="row" style="margin-top:8px;gap:8px"><button class="btn primary sm" onclick="earlyAsk()">現在就結帳</button>
         <span class="tiny" style="flex:1">不想等月結，可以先開一張對帳單付款</span></div></div>`:""}
     ${DB.stmts.map(t=>`<div class="order" style="padding:14px;margin-top:11px">
@@ -3305,11 +3379,15 @@ function vStmt(){
              ${t.vacc?"改用其他方式付款":"前往付款 NT$"+nf(t.total)}</button>`}
     </div>`).join("")}
     ${!DB.stmts.length?`<div class="empty" style="padding:40px 10px"><div style="font-size:36px">🧾</div>
-      <h3>還沒有對帳單</h3><p>每月 15 日、月底會把已確認的訂單彙整成一張對帳單。</p></div>`:""}
+      <h3>還沒有對帳單</h3><p>${stmtDaysText()?stmtDaysText()+"會":"店家結算時會"}把已確認的訂單彙整成一張對帳單。</p></div>`:""}
     <p class="tiny dim" style="text-align:center;margin:16px 0 8px;line-height:1.7">
       同一張對帳單可包含多筆訂單，一次付清即可<br>轉帳後回報帳號後五碼，系統自動核對</p>`;
 }
-function payStmt(sid){
+async function payStmt(sid){
+  await freshHome();
+  payStmtView(sid);
+}
+function payStmtView(sid){
   S._sid=sid;
   const t=DB.stmts.find(x=>x.id===sid);
   if(!S.payway||!payways().some(([k])=>k===S.payway)) S.payway="credit";
@@ -3318,7 +3396,7 @@ function payStmt(sid){
       <div class="sumrow total" style="border-top:none;margin:0;padding:0">
         <span>應付金額</span><span>NT$${nf(t.total)}</span></div>
       <div class="sumrow" style="padding-top:8px"><span>包含訂單</span><span>${t.orders.length} 筆</span></div>
-      <div class="sumrow"><span>付款期限</span><span>收到後 ${SHOP.payDeadlineDays} 天內</span></div></div>
+      <div class="sumrow"><span>付款期限</span><span>${hasPayDays()?`收到後 ${SHOP.payDeadlineDays} 天內`:"請盡快完成轉帳"}</span></div></div>
 
     <div class="h2" style="margin:18px 0 8px">選擇付款方式</div>
     ${payways().map(([k,w])=>`
@@ -3337,19 +3415,20 @@ function payStmt(sid){
     `<button class="btn primary block" onclick="doPay('${sid}')">
       ${S.payway==="bank"?"顯示匯款資訊":"前往付款 NT$"+nf(t.total)}</button>`);
 }
-function setPayway(k){ S.payway=k; if(S._sid) payStmt(S._sid); }
+function setPayway(k){ S.payway=k; if(S._sid) payStmtView(S._sid); }
 async function doPay(sid){
   const t=DB.stmts.find(x=>x.id===sid), w=S.payway;
   let r;
   try{ r=await API.payInit(sid,w,invBody()); }
   catch(e){
     // 線上付款還沒開通（金鑰未設定，或測試環境只開放店家帳號）：引導改用銀行轉帳
-    if(e.code==="NOT_CONFIGURED"){ S.payway="bank"; payStmt(sid);
+    if(e.code==="NOT_CONFIGURED"){ S.payway="bank"; payStmtView(sid);
       const z=$("#payzone"); if(z) z.innerHTML=`<div class="alert gold" style="margin-top:14px">
         <b>${PAYWAY[w].t}付款暫時無法使用</b><br>已幫你切換成銀行轉帳，按下方按鈕查看匯款資訊。</div>`; }
     return; }
   t.payway=w;
   if(w==="bank"){
+    await freshHome();                 // 匯款帳號以店家最新設定為準，避免舊頁面匯錯帳號
     $("#payzone").innerHTML=`
       <div class="alert pine" style="margin-top:14px">
         ${SHOP.bankAccount?`${SHOP.bankName}（${SHOP.bankCode}）　<span class="code">${SHOP.bankAccount}</span>
@@ -3400,7 +3479,7 @@ async function doPay(sid){
 function earlyAsk(){
   const os=DB.orders.filter(o=>!o.stmt&&o.st>=1&&!o.exception), sum=os.reduce((a,o)=>a+o.total,0);
   openSheet("提前結帳",`<div class="alert gold" style="margin-top:0">會把 <b>${os.length}</b> 筆訂單（NT$${nf(sum)}）現在就開成一張對帳單。</div>
-    <p class="sm" style="line-height:1.8">開出來後一樣會收到對帳單通知，請在 ${SHOP.payDeadlineDays} 天內付款，超過會提醒你一次。</p>`,
+    <p class="sm" style="line-height:1.8">開出來後一樣會收到對帳單通知，${hasPayDays()?`請在 ${SHOP.payDeadlineDays} 天內付款，超過會提醒你一次。`:"請盡快完成付款。"}</p>`,
     `<button class="btn primary block" onclick="doEarly()">開對帳單</button>`);
 }
 async function doEarly(){
