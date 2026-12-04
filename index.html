@@ -484,13 +484,13 @@ text-align:center;font-size:12.5px;font-weight:700;letter-spacing:.5px;box-shado
 .ltile .lname{font-size:13.5px;line-height:1.4;color:var(--title)}
 .ltile .btn{min-height:40px}
 .ltile .link{font-size:12px;padding:2px 0}
-/* 手機：浮動膠囊 6 格選單（電腦版仍放頂部） */
+/* 手機：浮動膠囊 5 格選單（電腦版仍放頂部）。12/4 拿掉「我的許願」格，改從許願頁頂部分頁進 */
 @media(max-width:859px){
 .phone{padding-bottom:calc(var(--tab-h) + var(--nav-gap) + env(safe-area-inset-bottom) + 36px)}
 .tabs{bottom:calc(var(--nav-gap) + env(safe-area-inset-bottom));width:min(440px,calc(100% - 24px));max-width:none;
 height:var(--tab-h);border-radius:22px;border:1px solid #EFE2C8;background:rgba(255,249,235,.94);
 -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 8px 32px rgba(86,80,66,.14);
-grid-template-columns:repeat(6,1fr);padding:6px;gap:2px}
+grid-template-columns:repeat(5,1fr);padding:6px;gap:2px}
 .tab{border-radius:15px;font-size:10px;gap:2px;color:var(--ink-3);white-space:nowrap}
 .tab svg{width:20px;height:20px}
 .tab.on{background:var(--navon);color:var(--soft-ink);font-weight:700}
@@ -505,6 +505,21 @@ box-shadow:0 4px 0 #D9A93F,0 8px 16px rgba(86,80,66,.14)}
 .topbar .tab.wishtab{background:var(--butter);color:#4F3205}
 .ltgrid{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
+/* 12/4：許願頂部分頁小徽章、我的訂單「購物車免運進度」卡 */
+.badge.inl{position:static;display:inline-grid;margin-left:5px;vertical-align:1px}
+.freecard{background:var(--gold-soft);border:1px solid #EFD9A8;border-radius:16px;padding:14px 15px 12px;margin:0 0 14px;
+  display:block;width:100%;text-align:left;color:var(--ink)}
+.freecard h3{margin:0;font-size:15.5px;font-weight:850;color:var(--title)}
+.freecard .fsub{font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.freecard .fsub b{color:var(--beni);font-weight:800}
+.frow{margin-top:11px}
+.frow .between{font-size:12.5px}
+.frow .fgap{font-size:12px;color:var(--ink-2);margin-top:4px}
+.frow .fgap b{color:var(--beni)}
+.frow .fgap.ok{color:var(--soft-ink);font-weight:700}
+.fbar{height:9px;border-radius:6px;background:#F1E3C3;overflow:hidden;margin-top:5px}
+.fbar i{display:block;height:100%;border-radius:6px;background:var(--beni);transition:width .4s ease}
+.freecard .fnote{font-size:11px;color:var(--ink-3);margin-top:10px;line-height:1.6}
 /* v1.6：每日連線多圖、尺寸、出貨申請、通知中心（2026-11-25） */
 .lphoto.collage{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:1fr;gap:2px;background:#fff;padding:0;place-items:stretch}
 .lphoto.collage.n2{grid-template-rows:1fr}
@@ -598,9 +613,6 @@ object-fit:contain;opacity:1;margin:0 auto -6px;filter:drop-shadow(0 6px 10px rg
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>首頁</button>
     <button class="tab" data-t="live" onclick="go('live')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v5M16 4v5"/></svg>逛連線</button>
-    <button class="tab" data-t="wish" onclick="S.wishView='mine';go('wish')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>我的許願
-      <span class="badge" id="wishBadge" style="display:none">0</span></button>
     <button class="tab wishtab" onclick="wishQuick()" aria-label="許個願">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>許個願</button>
     <button class="tab" data-t="orders" onclick="go('orders')">
@@ -745,6 +757,22 @@ var FX = { cvs:70, home:120 };
 var SHIP_FREE = { cvs:null, home:null };
 function shipFee(pick,sub){ const t=SHIP_FREE[pick]; return t!=null&&sub>=t?0:FX[pick]; }
 function freeGap(pick,sub){ const t=SHIP_FREE[pick]; return t!=null&&sub<t?t-sub:0; }
+/* 購物車免運進度（我的訂單頁頂部）：可合寄商品 = 購物車裡已確認、已有價格的品項；
+   用購物車顯示的單價（已含折扣）× 數量估算。門檻來自後端 home.shop.ship_free，沒設定的方式不顯示 */
+function freeBase(){ return S.cart.filter(l=>l.st!=="pending"&&l.p).reduce((a,l)=>a+l.p*l.q,0); }
+function freeCard(){
+  const rows=[["cvs","台灣超商免運"],["home","台灣宅配免運"]].filter(([k])=>SHIP_FREE[k]!=null&&SHIP_FREE[k]>0);
+  if(!rows.length) return "";
+  const sub=freeBase();
+  return `<button class="freecard" id="freeCard" onclick="go('cart')" aria-label="購物車免運進度，點一下去購物車">
+    <div class="between"><h3>購物車免運進度</h3><span class="dim" aria-hidden="true">›</span></div>
+    <div class="fsub">可合寄商品小計 <b>NT$${nf(sub)}</b></div>
+    ${rows.map(([k,t])=>{ const th=SHIP_FREE[k], gap=Math.max(0,th-sub), pct=Math.min(100,Math.round(sub/th*100));
+      return `<div class="frow" data-k="${k}"><div class="between"><span><b>${t}</b>・滿 NT$${nf(th)}</span><span class="tiny dim">${pct}%</span></div>
+        <div class="fbar" role="progressbar" aria-valuemin="0" aria-valuemax="${th}" aria-valuenow="${Math.min(sub,th)}"><i style="width:${pct}%"></i></div>
+        <div class="fgap ${gap?"":"ok"}">${gap?`再買 <b>NT$${nf(gap)}</b> 就能解鎖免運`:"🎉 已達免運"}</div></div>`; }).join("")}
+    <div class="fnote">以可合寄商品折扣後金額估算，拆單運費另計</div></button>`;
+}
 
 /* =========================================================================
    資料層 — 前端唯一對外出口。CFG.mock=true 走本機假資料，false 走後端 japan-system（/api/v1）。
@@ -1530,6 +1558,7 @@ S={tab:"home",cat:"全部",q:"",cart:[],open:new Set(),showAll:false,
 seed();
 INBOX.unread=DB.inbox.filter(x=>!x.read).length;
 if(CFG.mock){ PREFS=DB.prefs; applyPrefs(); }
+if(CFG.mock) Object.assign(SHIP_FREE,{cvs:2500,home:4500});   // 示範資料；正式模式一律用後端 home.shop.ship_free
 DB.broadcast.forEach(b=>{ if(!b.img&&b.imgs&&b.imgs.length) b.img=b.imgs[0]; });
 
 /* ---------- 工具 ---------- */
@@ -1997,19 +2026,25 @@ var WST={parsing:{t:"等小幫手確認",c:"grey",d:"小幫手會到日本現場
  nostock:{t:"現場缺貨",c:"beni",d:"本次現場未找到"},
  kept:{t:"保留下團",c:"pine",d:"下團開團時會在 LINE 群組公告"},
  converted:{t:"已下單",c:"pine",d:"已轉為訂單"}};
-var _wishImg=null;
+var _wishImg=null, _wishKind="photo";
+/* 許願表單：一張表單三種方式（照片／連結／文字），上方切換，數量、備註、預算共用不會被清掉 */
+const WKIND={photo:{e:"📷",t:"傳照片"},link:{e:"🔗",t:"貼連結"},text:{e:"✏️",t:"打文字"}};
 function wishForm(kind,pre){
-  const f={photo:`<label class="drop" style="display:block;cursor:pointer">
+  _wishKind=WKIND[kind]?kind:"photo";
+  openSheet("許個願",
+   `<p class="tiny dim" style="margin:0 0 10px;line-height:1.7">這次沒有的商品，把照片、連結或文字丟進來，小幫手在日本現場幫你找。</p>
+    <div class="seg" id="wkind" role="tablist" aria-label="許願方式" style="grid-template-columns:1fr 1fr 1fr;margin-bottom:12px">
+      ${Object.keys(WKIND).map(k=>`<button type="button" role="tab" data-k="${k}" class="${k===_wishKind?"on":""}" aria-selected="${k===_wishKind}"
+        onclick="wishKind('${k}')">${WKIND[k].e} ${WKIND[k].t}</button>`).join("")}</div>
+    <div class="wpane" data-k="photo"><label class="drop" style="display:block;cursor:pointer">
       <b>選擇商品照片</b><div class="tiny dim">截圖、型錄、包裝照都可以<br>JPG／PNG／HEIC・單張 10MB 以內</div>
       <input type="file" accept="image/*" style="display:none" onchange="wishPhoto(event)"></label><div id="wpv"></div>
-    <div class="field" style="margin-top:12px"><label>商品名稱（選填）</label>
-      <input id="wname" maxlength="60" placeholder="例：麵包超人 泡泡棒　知道就填，店家比較好找"></div>`,
-    link:`<div class="field"><label>商品連結</label>
-      <input id="wsrc" placeholder="https://item.rakuten.co.jp/..." inputmode="url"></div>`,
-    text:`<div class="field"><label>商品描述</label>
-      <textarea id="wsrc" placeholder="例：阪急百貨限定的嬰兒襪禮盒，新生兒尺寸">${pre?esc(pre):""}</textarea></div>`}[kind];
-  openSheet({photo:"傳照片許願",link:"貼連結許願",text:"文字許願"}[kind],
-   `${f}
+      <div class="field" style="margin-top:12px"><label>商品名稱（選填）</label>
+      <input id="wname" maxlength="60" placeholder="例：麵包超人 泡泡棒　知道就填，店家比較好找"></div></div>
+    <div class="wpane" data-k="link"><div class="field"><label>商品連結</label>
+      <input id="wsrc_link" placeholder="https://item.rakuten.co.jp/..." inputmode="url"></div></div>
+    <div class="wpane" data-k="text"><div class="field"><label>商品描述</label>
+      <textarea id="wsrc_text" placeholder="例：阪急百貨限定的嬰兒襪禮盒，新生兒尺寸">${pre?esc(pre):""}</textarea></div></div>
     <div class="field"><label>數量</label><input id="wq" type="number" value="1" min="1" max="20" inputmode="numeric"></div>
     <div class="field"><label>備註（顏色、尺寸）</label><input id="wn" placeholder="選填"></div>
     <details class="fold" style="margin:4px 0 12px"><summary>🎯 設定預算（選填）</summary><div class="foldbody">${budgetFields(null,null)}</div></details>
@@ -2017,7 +2052,13 @@ function wishForm(kind,pre){
       <span><b class="sm">公開到許願牆，讓大家一起 +1</b>
       <span class="tiny dim" style="display:block;line-height:1.6;margin-top:2px">店家看過才會公開，不會顯示你的名字和備註。想要的人越多，越有機會開成喊單。</span></span></label>
     <p class="tiny dim" style="line-height:1.7">送出後由日本現場的小幫手確認供貨與價格。許願不等於保留名額。</p>`,
-   `<button class="btn primary block" onclick="submitWish('${kind}')">送出許願</button>`);
+   `<button class="btn primary block" onclick="submitWish()">送出許願</button>`);
+  wishKind(_wishKind);
+}
+function wishKind(k){
+  _wishKind=k;
+  document.querySelectorAll("#wkind button").forEach(b=>{ const on=b.dataset.k===k; b.classList.toggle("on",on); b.setAttribute("aria-selected",on); });
+  document.querySelectorAll(".wpane").forEach(p=>{ p.style.display=p.dataset.k===k?"":"none"; });
 }
 var _wishFile=null, _wishRaw=null;
 function wishPhoto(ev){
@@ -2035,7 +2076,9 @@ function wishPhoto(ev){
   r.readAsDataURL(f);
 }
 async function submitWish(kind){
-  const src=kind==="photo"?(_wishImg?"（照片）":null):($("#wsrc")&&$("#wsrc").value.trim());
+  kind=kind||_wishKind;
+  const box=kind==="photo"?null:$("#wsrc_"+kind);
+  const src=kind==="photo"?(_wishImg?"（照片）":null):(box&&box.value.trim());
   if(!src){toast(kind==="photo"?"請先選擇一張照片":"請先填寫內容");return;}
   if(kind==="link"&&!/^https?:\/\//.test(src)){toast("請貼上完整網址，需以 http(s):// 開頭");return;}
   const q=Math.max(1,parseInt($("#wq").value||"1",10)),note=$("#wn").value.trim(),pub=!!($("#wpub")&&$("#wpub").checked);
@@ -2747,6 +2790,7 @@ function photoShoutCard(){
 function homeTree(){
   const rows=wallRows().slice(0,4);
   return `<div class="sechead">${mascot("bunny","🐰",34)}<h2>大家的許願樹</h2>
+      <button class="link" onclick="goMyWish()" style="margin-right:8px">我的許願${quotedWishes()?`（${quotedWishes()} 已報價）`:""} ›</button>
       <button class="btn soft sm" onclick="wishQuick()">＋許個願</button></div>
     <div class="tree mini" onclick="openWall()" style="cursor:pointer">
       <img class="treeimg" src="assets/tree.png" alt="" onload="this.parentNode.classList.add('hasimg')" onerror="this.remove()">
@@ -2757,15 +2801,8 @@ function homeTree(){
       <div class="trunk" aria-hidden="true"></div>
       <div class="woodsign">HEEEHABABY ♡ 我幫你保管每一個小心願 ♡</div></div>`;
 }
-/* 許個願（底部中間按鈕）：三種方式 */
-function wishQuick(){
-  openSheet("許個願",`<p class="tiny dim" style="margin:0 0 12px;line-height:1.7">這次沒有的商品，把照片、連結或文字丟進來，小幫手在日本現場幫你找。</p>
-    <div class="wishbar">
-      <button class="wishbtn" onclick="closeSheet();wishForm('photo')"><em>📷</em>傳照片</button>
-      <button class="wishbtn" onclick="closeSheet();wishForm('link')"><em>🔗</em>貼連結</button>
-      <button class="wishbtn" onclick="closeSheet();wishForm('text')"><em>✏️</em>打文字</button></div>`,
-   `<button class="btn quiet block" onclick="closeSheet();openWall()">先看看大家許了什麼</button>`);
-}
+/* 許個願（底部中間按鈕、首頁、許願頁）：直接開許願表單，表單裡切換照片／連結／文字 */
+function wishQuick(kind){ wishForm(kind||"photo"); }
 /* 每日連線＋1 的商品卡（兩欄） */
 function livePhoto(it){
   const imgs=(it.imgs&&it.imgs.length?it.imgs:(it.img?[it.img]:[])).slice(0,4);
@@ -2870,30 +2907,29 @@ function vWall(){
       <div class="woodsign">HEEEHABABY ♡ 我幫你保管每一個小心願 ♡</div></div>`
     :`<div class="empty" style="padding:30px 10px"><div style="font-size:36px">🌱</div>
         <h3>許願牆還是空的</h3><p>許願時勾「公開到許願牆」，店家看過就會出現在這裡。</p>
-        <button class="btn primary" onclick="setWV('mine')">去許願</button></div>`}
+        <button class="btn primary" onclick="wishQuick()">＋許個願</button></div>`}
     <p class="tiny dim" style="text-align:center;margin:6px 0 8px">+1 不是下單，也不保留名額；開成喊單後一樣先搶先贏</p>`;
 }
+function quotedWishes(){ return DB.wishes.filter(x=>x.st==="quoted").length; }
+function goMyWish(){ S.wishView="mine"; go("wish"); }
 function vWish(){
   return `<div class="wrap">
     <div class="seg" style="grid-template-columns:1fr 1fr;margin-bottom:14px">
-      <button class="${S.wishView!=="wall"?"on":""}" onclick="setWV('mine')">⭐ 我的許願 (${DB.wishes.length})</button>
+      <button class="${S.wishView!=="wall"?"on":""}" onclick="setWV('mine')">⭐ 我的許願 (${DB.wishes.length})${quotedWishes()?`<span class="badge inl">${quotedWishes()}</span>`:""}</button>
       <button class="${S.wishView==="wall"?"on":""}" onclick="setWV('wall')">🙋 許願牆${S.boardAt?` (${wallRows().length})`:""}</button></div>
     ${S.wishView==="wall"?vWall():vWishMine()}</div>`;
 }
 function vWishMine(){
   return `
     ${pageHead("MAKE A WISH","許個願","這次沒有的商品，把照片、連結或文字丟進來，小幫手在日本現場幫你找")}
-    <div class="wishbar">
-      <button class="wishbtn" onclick="wishForm('photo')"><em>📷</em>傳照片</button>
-      <button class="wishbtn" onclick="wishForm('link')"><em>🔗</em>貼連結</button>
-      <button class="wishbtn" onclick="wishForm('text')"><em>✏️</em>打文字</button></div>
-    <div class="h2">我的願望 <span class="dim tiny" style="font-weight:400">${DB.wishes.length} 項</span></div>
+    <div class="sechead" style="margin-top:4px"><h2 style="flex:1">我的願望 <span class="dim tiny" style="font-weight:400">${DB.wishes.length} 項</span></h2>
+      <button class="btn soft sm" onclick="wishQuick()">＋許個願</button></div>
     ${DB.wishes.length?DB.wishes.map(w=>{const s=WST[w.st];
       return `<div class="wish">
         <div class="row" style="align-items:flex-start">
           ${w.img?`<img class="pv zoomable" src="${w.img}" alt="" onerror="imgExpired()" onclick="lightbox('img','${jsq(w.img)}','${jsq(w.title)}')">`:""}
           <div style="flex:1;min-width:0">
-            <div class="oid">${w.id}・${w.src}提交・${w.at}</div>
+            <div class="oid">${esc(w.src)}許願・${esc(w.at)}</div>
             <b style="font-size:14px;font-weight:700;line-height:1.45;display:block;margin-top:2px">
               ${w.st==="parsing"&&CFG.mock?`<span class="spin"></span> `:""}${esc(w.title)}</b>
             ${w.note?`<div class="tiny dim">備註：${esc(w.note)}</div>`:""}
@@ -2913,7 +2949,8 @@ function vWishMine(){
         ${wishWallLine(w)}
       </div>`;}).join("")
     :`<div class="empty" style="padding:30px 10px"><div style="font-size:36px">⭐</div>
-        <h3>還沒有許願紀錄</h3><p>用上面三個按鈕，把想要的商品丟進來。</p></div>`}
+        <h3>還沒有許願紀錄</h3><p>按「＋許個願」，傳照片、貼連結或打文字都可以。</p>
+        <button class="btn primary" onclick="wishQuick()">＋許個願</button></div>`}
     <p class="tiny dim" style="text-align:center;margin:6px 0 8px">許願不代表保留名額，以小幫手現場實際採購為準</p>
     <button class="ecard" style="width:100%;flex-direction:row;align-items:center;gap:12px;margin-bottom:8px" onclick="setWV('wall')">
       <span style="font-size:24px">🙋</span><span style="text-align:left;flex:1"><b class="sm">看看大家許了什麼</b>
@@ -2925,6 +2962,7 @@ function vOrders(){
   const stage=S.oFilter==="live"&&S.oStage&&STAGES[S.oStage];
   if(stage) rows=rows.filter(stage.f);
   return `<div class="wrap">
+    ${freeCard()}
     ${pageHead("YOUR LITTLE PARCELS","可愛，走到哪了？","訂單、對帳單、取貨進度都在這裡")}
     <button class="btn quiet block" style="margin-bottom:10px" onclick="scanPickup()">
       掃描包裹條碼，直接找到訂單</button>
@@ -3437,6 +3475,9 @@ function vMe(){
 
     <div class="h2">紀錄與說明</div>
     <div class="menu" style="margin-top:0">
+      <button class="mrow" onclick="goMyWish()"><span style="font-size:17px">⭐</span>
+        <span><span style="font-weight:500">我的許願</span><br>
+          <span class="tiny dim">${DB.wishes.length} 項${quotedWishes()?`・<b style="color:var(--beni)">${quotedWishes()} 項已報價</b>`:""}</span></span><span class="ar">›</span></button>
       <button class="mrow" onclick="S.oFilter='stmt';go('orders')"><span style="font-size:17px">🧾</span>
         <span><span style="font-weight:500">對帳單與付款紀錄</span><br>
           <span class="tiny dim">${DB.stmts.filter(t=>t.pay==="已核對").length} 張已核對・${DB.stmts.filter(t=>t.pay!=="已核對").length} 張待付款</span></span><span class="ar">›</span></button>
