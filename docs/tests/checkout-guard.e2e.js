@@ -12,7 +12,7 @@ const ST = {
     ship_fee: { cvs: 70, home: 120 }, ship_free: { cvs: 2500, home: 4500 }, show_trip_card: true, statement_days: '1,16',
     next_statement_date: '2026-12-16', payways_enabled: ['bank'] },
   batch: { batch: 'T-2', name: '12/10 東京採買', region: '東京・橫濱', close_at: iso(now + 3 * 864e5), buy_at: '12/10–12/12', back_at: '12/16', ship_at: '12/18', joined: 7, stage: 1 },
-  profile: { line_user_id: 'U1', nickname: '周周', display_name: '周小姐', status: '已綁定', created_at: iso(now), phone: '0912-345-678', home_addr: '台北市大安區測試路 1 號', recipient_name: null },
+  profile: { line_user_id: 'U1', nickname: '周周', display_name: '周小姐', status: '已綁定', created_at: iso(now), phone: '0912-345-678', home_addr: '台北市大安區測試路 1 號', recipient_name: null, carrier: '/ABC1234' },
   cart: [{ cart_id: 'C1', source: 'text', name: '貝親奶瓶', price_twd: 500, qty: 2, status: 'confirmed' },
          { cart_id: 'C2', source: 'text', name: '西松屋包屁衣', price_twd: 300, qty: 1, status: 'confirmed' }],
   serverPrice: { C1: 550, C2: 300 }, checkouts: [], meUpdates: [],
