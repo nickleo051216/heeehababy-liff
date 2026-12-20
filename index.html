@@ -508,6 +508,35 @@ box-shadow:0 4px 0 #D9A93F,0 8px 16px rgba(86,80,66,.14)}
 }
 /* 12/4：許願頂部分頁小徽章、我的訂單「購物車免運進度」卡 */
 .badge.inl{position:static;display:inline-grid;margin-left:5px;vertical-align:1px}
+/* 12/20 第 2 輪：待結帳區、鎖定品項、許願池 */
+.pendbox{background:var(--surface);border:1.5px solid var(--beni);border-radius:16px;padding:14px 15px;margin:0 0 14px}
+.pendbox h3{margin:0;font-size:15.5px;font-weight:850;color:var(--title)}
+.prow{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px dashed var(--line)}
+.prow:first-child{border-top:none}
+.prow .pth{width:42px;height:42px;border-radius:9px;background:var(--surface-2);display:grid;place-items:center;font-size:19px;flex:none;overflow:hidden}
+.prow .pth img{width:100%;height:100%;object-fit:cover}
+.segsub{display:block;font-size:10.5px;font-weight:700;color:var(--beni);line-height:1.2}
+.lockpill{background:var(--soft);color:var(--soft-ink)}
+.wtools{display:flex;align-items:center;gap:8px;margin:2px 0 10px}
+.wtools h2{flex:1;margin:0;font-size:18px;font-weight:850;color:var(--title)}
+.wtools select{width:auto;padding:7px 10px;font-size:13px;border-radius:10px}
+.wrow{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line-soft);border-radius:14px;padding:10px 12px;margin-bottom:9px}
+.wwant{width:54px;flex:none;text-align:center;line-height:1.1}
+.wwant b{display:block;font-size:22px;font-weight:900;color:var(--beni)}
+.wwant span{font-size:10.5px;color:var(--ink-3)}
+.wthumb{width:56px;height:56px;border-radius:10px;background:var(--peach);display:grid;place-items:center;font-size:24px;flex:none;overflow:hidden;cursor:pointer}
+.wthumb img{width:100%;height:100%;object-fit:cover}
+.winfo{flex:1;min-width:0;cursor:pointer}
+.winfo b{display:block;font-size:14px;font-weight:700;line-height:1.4;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.wprice{font-weight:900;color:var(--pine-deep);font-size:14px}
+.wprice.tbd{color:var(--gold);font-weight:700;font-size:12.5px}
+.btn.wgo{background:var(--butter);color:#4F3205;border:1px solid #E9BE55;font-weight:800;flex:none}
+.wbig{width:100%;aspect-ratio:1/1;max-height:300px;border-radius:14px;background:var(--peach);display:grid;place-items:center;font-size:64px;overflow:hidden;margin-bottom:12px}
+.wbig img{width:100%;height:100%;object-fit:contain;background:#fff}
+.wbig.noimg{aspect-ratio:auto;height:130px;font-size:52px}
+.qtystep{display:flex;align-items:center;gap:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;width:max-content}
+.qtystep button{width:44px;height:42px;font-size:20px;font-weight:700;background:var(--surface-2)}
+.qtystep span{min-width:52px;text-align:center;font-weight:800;font-size:16px}
 .freecard{background:var(--gold-soft);border:1px solid #EFD9A8;border-radius:16px;padding:14px 15px 12px;margin:0 0 14px;
   display:block;width:100%;text-align:left;color:var(--ink)}
 .freecard h3{margin:0;font-size:15.5px;font-weight:850;color:var(--title)}
@@ -887,7 +916,8 @@ var API={
   waitlist     : (sendId,on)=>P_("/broadcast/waitlist",{send_id:sendId,on},"候補"),
   wishList     : ()=>G_("/wishes/list","載入許願"),
   wishCreate   : (b,op)=>P_("/wishes/create",b,"送出許願",op),
-  wishToCart   : (id)=>P_("/wishes/to-cart",{wish_id:id},"加入購物車","tocart:"+id),
+  wishToCart   : (id,qty)=>P_("/wishes/to-cart",qty?{wish_id:id,qty}:{wish_id:id},"加入購物車","tocart:"+id),
+  cartCancel   : (cid,reason)=>P_("/cart/cancel-request",reason?{cart_id:cid,reason}:{cart_id:cid},"申請取消","cancel:"+cid),
   wishKeep     : (id)=>P_("/wishes/keep",{wish_id:id},"保留許願"),
   wishRemove   : (id)=>P_("/wishes/remove",{wish_id:id},"刪除許願"),
   wishBoard    : (sort)=>G_("/wishes/board?sort="+(sort==="new"?"new":"hot"),"載入許願牆"),
@@ -944,13 +974,16 @@ var M={
     return {k:"S"+c.cart_id,cid:c.cart_id,src,ref:src==="broadcast"?c.ref:(c.ref||c.cart_id),n:c.name,nja:c.name_ja||"",
       e:ICON[c.source]||"🛍️",p:c.price_twd,jpy:c.jpy_taxed,q:c.qty,max:99,conf:c.ai_confidence||"high",size:c.size||null,
       st:c.status,note:c.note||"",img:c.image_url||null,file:c.file_name||null,ocrDone:c.ocr_done,
+      locked:!!c.locked,cancel:c.cancel_status||null,
       ocrStatus:c.ocr_status||null,ocrMsg:c.ocr_message||null,
       at:c.created_at?new Date(c.created_at).getTime():null}; },
-  wish:(w)=>({id:w.wish_id,src:w.ref_url?"連結":w.file_name?"照片":"文字",title:w.item_name,note:w.note||"",
+  wish:(w)=>wishPool({id:w.wish_id,src:w.ref_url?"連結":w.file_name?"照片":"文字",title:w.name||w.item_name,note:w.note||"",
     qty:w.quantity,st:({"待處理":"parsing","已報價":"quoted","現場缺貨":"nostock","保留下團":"kept","已下單":"converted"})[w.wish_status]||"parsing",
-    quote:w.quote_twd,at:fmtDate(w.wished_at),img:w.picture||null,file:w.file_name||null,
+    quote:w.quote_twd,at:fmtDate(w.wished_at),img:w.image_url||w.picture||null,file:w.file_name||null,
     prog:w.progress_note||null,progAt:w.progress_at||null,budget:w.my_budget||null,dec:w.my_decision||null,
-    wall:w.wall_status||"private",votes:w.votes||0,bcNo:w.broadcast_send_id||null}),
+    wall:w.wall_status||"private",votes:w.votes||0,bcNo:w.broadcast_send_id||null,
+    tab:w.tab||null,want:typeof w.want_count==="number"?w.want_count:null,price:w.price_twd!==undefined?w.price_twd:(w.quote_twd!=null?w.quote_twd:null),
+    canOrder:typeof w.can_order==="boolean"?w.can_order:null,img2:w.image_url||null,ts:w.wished_at?Date.parse(w.wished_at):null}),
   /* 許願牆一則：只有商品和人數，沒有任何人的身分（合約 27） */
   board:(b)=>({id:b.wish_id,title:b.item_name,img:b.picture||null,votes:b.votes||0,wants:b.wants||((b.votes||0)+1),
     voted:!!b.voted,mine:!!b.mine,quote:b.quote_twd,prog:b.progress_note||null,progAt:b.progress_at||null,budget:b.my_budget||null,dec:b.my_decision||null,
@@ -1022,6 +1055,7 @@ async function mockApi(path,method,body){
   if(path.indexOf("/ship-requests/")===0||path.indexOf("/inbox/")===0||path==="/staff/join") return mockV16(path,body);
   if(path.indexOf("/wishes/budget")===0||path.indexOf("/wishes/decide")===0||path.indexOf("/wishes/auto-cancel")===0||path.indexOf("/wishes/decisions")===0
      ||path==="/statements/early"||path==="/me/checkout-prefs") return mockV18(path,method,body);
+  if(path==="/cart/cancel-request") return {cart_id:body.cart_id,locked:true,cancel_status:"requested"};
   if(path==="/cart/remove") return {cart_id:body.cart_id,shout_drops:DB.me.drops,drops_limit:DB.me.dropsLimit,shout_suspended:DB.me.drops>=DB.me.dropsLimit};
   return {mock:true};
 }
@@ -1562,10 +1596,18 @@ DB={
    deadline:"已截止",note:"款式：藍／紅",at:"昨天",hot:false,day:MOCK_DAY(1),sizes:null,imgs:[mockImg("#F5D075","🎽")]}],
  wishes:[
   {id:"W-104",src:"照片",title:"日本限定 麵包超人 溫度感應湯匙",note:"藍色那款",qty:2,st:"quoted",quote:980,at:"09/05",img:null,wall:"public",votes:4,bcNo:null,
+   tab:"buying",want:5,price:980,canOrder:true,ts:Date.now()-4*864e5,
    prog:"大阪阪急問過了，藍色那款還有貨",progAt:new Date(Date.now()-2*36e5).toISOString(),
    budget:{auto_buy_max:1000,reject_above:1500,rule_text:"報價 ≤ NT$1,000 自動幫你買；超過 NT$1,500 自動略過；中間的會問你"},
    dec:{decision_id:"D-1",decision:"auto_buy",decision_zh:"自動保留",status:"open",status_zh:"已放進購物車",quote_twd:980,authorization_max:1000,reject_above:1500,cart_id:null,can_cancel:true,can_decide:false}},
-  {id:"W-098",src:"文字",title:"阪急百貨限定的嬰兒襪禮盒",note:"新生兒尺寸",qty:3,st:"nostock",at:"08/31",img:null,wall:"private",votes:0,bcNo:null,prog:null,progAt:null}],
+  {id:"W-098",src:"文字",title:"阪急百貨限定的嬰兒襪禮盒",note:"新生兒尺寸",qty:3,st:"nostock",at:"08/31",img:null,wall:"private",votes:0,bcNo:null,prog:null,progAt:null,
+   tab:"unavailable",want:2,price:null,canOrder:false,ts:Date.now()-20*864e5},
+  {id:"W-110",src:"連結",title:"Combi 吸管水壺 替換吸管組",note:"",qty:1,st:"quoted",quote:280,at:"09/08",img:null,wall:"public",votes:6,bcNo:null,prog:null,progAt:null,
+   tab:"opened",want:7,price:280,canOrder:true,ts:Date.now()-2*864e5},
+  {id:"W-108",src:"文字",title:"西松屋 純棉防踢被 70cm",note:"淺藍色",qty:1,st:"quoted",quote:450,at:"09/07",img:null,wall:"public",votes:11,bcNo:null,prog:null,progAt:null,
+   tab:"opened",want:12,price:450,canOrder:true,ts:Date.now()-3*864e5},
+  {id:"W-106",src:"照片",title:"阿卡將 嬰兒推車掛勾",note:"",qty:1,st:"parsing",at:"09/06",img:null,wall:"private",votes:2,bcNo:null,prog:null,progAt:null,
+   tab:"buying",want:3,price:null,canOrder:false,ts:Date.now()-864e5}],
  board:[],
  boardSeed:[
   {wish_id:"W-104",item_name:"日本限定 麵包超人 溫度感應湯匙",picture:null,votes:4,wants:5,voted:false,mine:true,quote_twd:980,broadcast:null},
@@ -1635,6 +1677,11 @@ S={tab:"home",cat:"全部",q:"",cart:[],open:new Set(),showAll:false,
 seed();
 INBOX.unread=DB.inbox.filter(x=>!x.read).length;
 if(CFG.mock){ PREFS=DB.prefs; applyPrefs(); }
+/* 示範模式：購物車先放幾筆已送採買（鎖定）的品項，三種取消狀態各一筆 */
+if(CFG.mock) S.cart=[
+  {k:"S-M1",cid:"C-M1",src:"text",ref:"C-M1",n:"貝親 寬口奶瓶 240ml",e:"✏️",p:520,jpy:1309,q:1,max:99,conf:"high",st:"confirmed",note:"",locked:true,cancel:null},
+  {k:"S-M2",cid:"C-M2",src:"text",ref:"C-M2",n:"西松屋 純棉包屁衣 80cm",e:"✏️",p:300,jpy:869,q:2,max:99,conf:"high",st:"confirmed",note:"",locked:true,cancel:"requested"},
+  {k:"S-M3",cid:"C-M3",src:"text",ref:"C-M3",n:"阿卡將 口水巾 三入",e:"✏️",p:350,jpy:979,q:1,max:99,conf:"high",st:"confirmed",note:"",locked:true,cancel:"rejected"}];
 if(CFG.mock){ Object.assign(SHIP_FREE,{cvs:2500,home:4500}); SHOP.stmtDays="15,月底"; BULKY_ADD=[30,50]; }   // 示範資料；正式模式一律用後端 home.shop.ship_free
 DB.broadcast.forEach(b=>{ if(!b.img&&b.imgs&&b.imgs.length) b.img=b.imgs[0]; });
 
@@ -1696,19 +1743,49 @@ function closeSheet(){$("#mask").classList.remove("show");$("#sheet").classList.
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeLb();closeSheet();}});
 
 /* ---------- 購物車 ---------- */
+/* 已確認＝已送小幫手採買，後端回 locked=true：不能改、不能移除，只能「申請取消」 */
+function lockedMsg(){ toast("這筆已送小幫手採買，不能修改；要取消請按「申請取消」",2600); }
+async function refreshCart(){
+  if(CFG.mock) return render();
+  try{ applyCart(await req("/cart/list",{retry:0})); }catch(_){}
+  syncBadge(); render();
+}
+function cancelAsk(k){
+  const l=S.cart.find(x=>x.k===k); if(!l) return;
+  openSheet("申請取消",`
+    <div class="alert gold" style="margin-top:0"><b>${esc(lineTitle(l))}</b> × ${l.q}<br>
+      這筆已經送小幫手採買。送出申請後由店家確認，同意才會從購物車移除。</div>
+    <div class="field" style="margin-top:12px"><label>原因（選填）</label>
+      <textarea id="cxr" maxlength="200" placeholder="例：買錯尺寸、家人已經買了"></textarea></div>`,
+    `<button class="btn danger block" onclick="cancelSend('${jsq(k)}',this)">送出取消申請</button>
+     <button class="btn quiet block" style="margin-top:8px" onclick="closeSheet()">不取消了</button>`);
+}
+async function cancelSend(k,btn){
+  const l=S.cart.find(x=>x.k===k); if(!l) return;
+  const reason=($("#cxr")&&$("#cxr").value.trim())||"";
+  await busy("cancel:"+(l.cid||l.k),btn,async()=>{
+    try{
+      const r=await API.cartCancel(l.cid||l.k,reason||undefined);
+      l.cancel=r&&r.cancel_status||"requested"; if(r&&typeof r.locked==="boolean") l.locked=r.locked;
+      closeSheet(); render(); toast("已送出取消申請，店家確認後會通知你",2600);
+    }catch(e){ if(e&&e.code==="CART_LOCKED"){ closeSheet(); refreshCart(); } }
+  });
+}
 function qtyK(k,d){
   const l=S.cart.find(x=>x.k===k);if(!l)return;
+  if(l.locked) return lockedMsg();
   const n=l.q+d;
   if(n>l.max){toast(l.src==="live"?"這件連線商品只剩 "+l.max+" 份":"已達本次可喊數量上限");return;}
   if(n<=0){ return rmK(k); }
   const prev=l.q; l.q=n; syncBadge(); render();
-  if(l.cid) API.cartSetQty(l.cid,n).catch(()=>{ l.q=prev; syncBadge(); render(); });}
+  if(l.cid) API.cartSetQty(l.cid,n).catch(e=>{ l.q=prev; syncBadge(); render(); if(e&&e.code==="CART_LOCKED") refreshCart(); });}
 function rmK(k){
   const l=S.cart.find(x=>x.k===k);
+  if(l&&l.locked) return lockedMsg();
   if(l&&l.src==="broadcast") return dropAsk(k,l);
   S.cart=S.cart.filter(x=>x.k!==k);syncBadge();render();toast("已移除");
   if(l&&l.cid) stopPoll(l.cid);
-  if(l&&l.cid) API.cartRemove(l.cid).catch(()=>{ S.cart.push(l); syncBadge(); render(); });}
+  if(l&&l.cid) API.cartRemove(l.cid).catch(e=>{ S.cart.push(l); syncBadge(); render(); if(e&&e.code==="CART_LOCKED") refreshCart(); });}
 function dropAsk(k,l){
   openSheet("取消喊單",`
     <p class="sm" style="color:var(--ink-2);margin-top:0">
@@ -2317,7 +2394,7 @@ async function wishSend(kind){
   const w={id:"W-"+(105+DB.wishes.length),src:{photo:"照片",link:"連結",text:"文字"}[kind],
     title:kind==="link"?"商品連結":kind==="text"?src.slice(0,28):(pname||"照片許願"),
     raw:src,note,qty:q,st:"parsing",at:now().split(" ")[0],img:kind==="photo"?_wishImg:null,
-    file:kind==="photo"?_wishFile:null,wall:pub?"pending":"private",votes:0,bcNo:null,
+    file:kind==="photo"?_wishFile:null,wall:pub?"pending":"private",votes:0,bcNo:null,tab:"buying",want:1,price:null,canOrder:false,ts:Date.now(),
     budget:bud.auto_buy_max!=null||bud.reject_above!=null?{auto_buy_max:bud.auto_buy_max,reject_above:bud.reject_above,rule_text:budgetText(bud.auto_buy_max,bud.reject_above)}:null,dec:null};
   let data=kind==="photo"?w.img:undefined;
   if(kind==="photo"&&!CFG.mock){
@@ -2341,20 +2418,11 @@ async function wishMockQuote(w,kind){
   await wait(4000);
   const guess=["日本限定 貝親 寬口奶瓶配件組","西松屋 純棉包巾 兩入","和光堂 嬰兒米精 袋裝","Richell 吸管訓練杯 200ml"];
   w.title=kind==="text"?src:(pname||guess[Math.floor(Math.random()*guess.length)]);
-  w.st="quoted";w.quote=Math.round((380+Math.random()*1600)/10)*10;
+  w.st="quoted";w.quote=Math.round((380+Math.random()*1600)/10)*10; w.price=w.quote; w.canOrder=true;
   syncBadge();if(S.tab==="wish")render();
   toast(`「${w.title}」已完成報價：NT$${nf(w.quote)} / 件`,2800);
 }
-function wishToCart(id){
-  const w=DB.wishes.find(x=>x.id===id);if(!w||w.st!=="quoted")return;
-  if(LOCK.has("tocart:"+id)) return;
-  if(line("wish",id)){toast("這筆許願已經在購物車了");return go("cart");}
-  const wl={k:"W"+id,src:"wish",ref:id,n:w.title,e:"⭐",p:w.quote,jpy:null,q:w.qty,max:99,conf:"high",st:"confirmed",img:w.img||null};
-  S.cart.push(wl);
-  w.st="converted";w.orderId="（購物車）";syncBadge(true);go("cart");
-  busy("tocart:"+id,null,()=>API.wishToCart(id).then(r=>{ if(r&&r.cart_item) wl.cid=r.cart_item.cart_id; })
-    .catch(()=>{ S.cart=S.cart.filter(x=>x!==wl); w.st="quoted"; w.orderId=null; syncBadge(); render(); }));
-  toast("已加入購物車，可與其他商品一起結帳");}
+function wishToCart(id){ wishItem(id); }
 
 function wishKeep(id){const w=DB.wishes.find(x=>x.id===id),prev=w.st;w.st="kept";render();toast("已保留至下一團，開團時會在 LINE 群組公告");
   API.wishKeep(id).catch(()=>{ w.st=prev; render(); });}
@@ -2880,17 +2948,18 @@ function takeCartResp(l,r){
 }
 function confirmLine(k){
   const l=S.cart.find(x=>x.k===k); if(!l)return;
-  l.st="confirmed"; syncBadge(); render(); toast("已確認");
-  if(l.cid) API.cartConfirm([l.cid]).catch(()=>{ l.st="pending"; render(); });
+  l.st="confirmed"; if(CFG.mock) l.locked=true; syncBadge(); render(); toast("已確認，送小幫手採買");
+  if(l.cid) API.cartConfirm([l.cid]).then(()=>refreshCart()).catch(()=>{ l.st="pending"; l.locked=false; render(); });
 }
 function confirmAll(){
-  const done=S.cart.filter(l=>l.st==="pending"); done.forEach(l=>{ l.st="confirmed"; });
+  const done=S.cart.filter(l=>l.st==="pending"); done.forEach(l=>{ l.st="confirmed"; if(CFG.mock) l.locked=true; });
   render(); toast(`已確認 ${done.length} 筆`);
   const ids=done.map(l=>l.cid).filter(Boolean);
-  if(ids.length) API.cartConfirm(ids).catch(()=>{ done.forEach(l=>{ l.st="pending"; }); render(); });
+  if(ids.length) API.cartConfirm(ids).then(()=>refreshCart()).catch(()=>{ done.forEach(l=>{ l.st="pending"; l.locked=false; }); render(); });
 }
 function editLine(k){
   const l=S.cart.find(x=>x.k===k); if(!l)return;
+  if(l.locked) return lockedMsg();
   openSheet("修改內容",`
     <div class="field"><label>商品名稱</label><input id="en" value="${esc(lineTitle(l)==="拍照下單"?"":l.n)}" placeholder="例：恐龍變色 T 恤 100cm"></div>
     <div class="field"><label>日幣税込價格</label>
@@ -2905,11 +2974,12 @@ function saveLine(k){
   const prev={n:l.n,jpy:l.jpy,p:l.p,q:l.q,note:l.note,st:l.st,conf:l.conf};
   l.n=n; l.jpy=parseInt($("#ej").value||"0",10)||null; l.p=l.jpy?twdOf(l.jpy):null;
   l.q=Math.max(1,parseInt($("#eq").value||"1",10)); l.note=$("#enote").value.trim();
-  l.st="confirmed"; l.conf="high";
+  l.st="confirmed"; l.conf="high"; if(CFG.mock) l.locked=true;
   closeSheet(); render(); toast("已更新並確認");
   if(l.cid) API.cartUpdate({cart_id:l.cid,name:l.n,jpy_taxed:l.jpy,qty:l.q,note:l.note})
     .then(r=>{ if(r&&typeof r.price_twd!=="undefined"){ l.p=r.price_twd; render(); } })
-    .catch(()=>{ Object.assign(l,prev); render(); toast("修改沒有存到，已還原，請再試一次",2600); });
+    .catch(e=>{ Object.assign(l,prev); render(); toast(e&&e.code==="CART_LOCKED"?(e.message||"這筆已送採買，不能修改"):"修改沒有存到，已還原，請再試一次",2600);
+      if(e&&e.code==="CART_LOCKED") refreshCart(); });
 }
 
 /* ---------- 購物車 ---------- */
@@ -3033,12 +3103,18 @@ function cartLine(l){
         ${l.p?`<span style="font-weight:900;color:var(--pine-deep)">NT$${nf(l.p*l.q)}
             ${l.jpy?`<span class="tiny dim" style="font-weight:400">税込 ¥${nf(l.jpy)}</span>`:""}</span>`
           :`<span class="sm" style="color:var(--gold);font-weight:700">待現場報價</span>`}
-        <div class="qty"><button onclick="qtyK('${l.k}',-1)" aria-label="減少">−</button><span>${l.q}</span>
-          <button onclick="qtyK('${l.k}',1)" aria-label="增加">＋</button></div></div>
-      <div class="row" style="margin-top:7px;gap:14px">
+        ${l.locked?`<span class="sm" style="font-weight:700;color:var(--ink-2)" data-qty-locked>× ${l.q}</span>`
+          :`<div class="qty"><button onclick="qtyK('${l.k}',-1)" aria-label="減少">−</button><span>${l.q}</span>
+          <button onclick="qtyK('${l.k}',1)" aria-label="增加">＋</button></div>`}</div>
+      ${l.locked?`<div class="row" style="margin-top:7px;gap:10px" data-locked="1">
+        <span class="pill lockpill" style="padding:1px 8px;font-size:10.5px">🔒 已送採買</span>
+        ${l.cancel==="requested"?`<span class="pill gold" data-cancel="requested">取消申請審核中</span>`
+          :l.cancel==="rejected"?`<span class="pill beni" data-cancel="rejected">店家未同意取消</span>`
+          :`<button class="linkred" data-cancel="none" onclick="cancelAsk('${jsq(l.k)}')">申請取消</button>`}</div>`
+      :`<div class="row" style="margin-top:7px;gap:14px">
         ${l.st==="pending"?`<button class="link" onclick="confirmLine('${l.k}')">確認</button>`:""}
         <button class="link" style="color:var(--ink-2)" onclick="editLine('${l.k}')">修改</button>
-        <button class="linkred" onclick="rmK('${l.k}')">移除</button></div>
+        <button class="linkred" onclick="rmK('${l.k}')">移除</button></div>`}
     </div></div>`;
 }
 
@@ -3188,6 +3264,98 @@ function vWall(){
         <button class="btn primary" onclick="wishQuick()">＋許個願</button></div>`}
     <p class="tiny dim" style="text-align:center;margin:6px 0 8px">+1 不是下單，也不保留名額；開成喊單後一樣先搶先贏</p>`;
 }
+/* 許願池欄位（合約：GET /wishes/list 的 tab／want_count／price_twd／can_order）；舊資料或示範資料沒有就推算 */
+function wishPool(w){
+  if(!w.tab) w.tab=w.bcNo?"opened":w.st==="nostock"?"unavailable":"buying";
+  if(w.want==null) w.want=(w.votes||0)+1;
+  if(w.price===undefined) w.price=w.quote!=null?w.quote:null;
+  if(w.canOrder==null) w.canOrder=w.st==="quoted"&&w.price!=null;
+  if(w.ts==null) w.ts=Date.now();
+  return w;
+}
+const WTABS=[["opened","已開團"],["buying","待採購"],["unavailable","暫時找不到"]];
+function wishRows(){
+  const q=String(S.wq||"").trim().toLowerCase();
+  let r=DB.wishes.map(wishPool);
+  if(q) r=r.filter(w=>String(w.title||"").toLowerCase().includes(q)||String(w.note||"").toLowerCase().includes(q));
+  return r.slice().sort(S.wsort==="new"?(a,b)=>(b.ts||0)-(a.ts||0):(a,b)=>(b.want||0)-(a.want||0)||(b.ts||0)-(a.ts||0));
+}
+function wishTab(rows){
+  const cnt={opened:0,buying:0,unavailable:0}; rows.forEach(w=>{ cnt[w.tab]=(cnt[w.tab]||0)+1; });
+  if(!S.wtab) S.wtab=cnt.opened?"opened":cnt.buying?"buying":cnt.unavailable?"unavailable":"opened";
+  return cnt;
+}
+function wishRow(w){
+  return `<div class="wrow" data-wish="${esc(w.id)}">
+    <div class="wwant"><b>${nf(w.want||1)}</b><span>人想要</span></div>
+    <div class="wthumb" onclick="wishItem('${jsq(w.id)}')">${w.img?`<img src="${esc(w.img)}" alt="" loading="lazy" onerror="imgExpired()">`:"⭐"}</div>
+    <div class="winfo" onclick="wishItem('${jsq(w.id)}')"><b>${esc(w.title)}</b>
+      ${w.price!=null?`<span class="wprice">NT$${nf(w.price)}</span>`:`<span class="wprice tbd">等報價</span>`}
+      ${w.tab==="unavailable"?`<span class="tiny dim">・${esc(WST[w.st]?WST[w.st].t:"暫時找不到")}</span>`:""}</div>
+    ${w.canOrder?`<button class="btn sm wgo" onclick="wishItem('${jsq(w.id)}')">去下單</button>`:""}
+  </div>`;
+}
+function wishListInner(){
+  const rows=wishRows(), cnt=wishTab(rows), list=rows.filter(w=>w.tab===S.wtab);
+  const emptyT={opened:"還沒有開團的許願",buying:"沒有等待採購的許願",unavailable:"沒有暫時找不到的許願"}[S.wtab];
+  return `<div class="seg" style="grid-template-columns:1fr 1fr 1fr;margin-bottom:12px" id="wtabs">
+      ${WTABS.map(([k,t])=>`<button class="${S.wtab===k?"on":""}" data-tab="${k}" onclick="setWTab('${k}')">${t} ${cnt[k]||0}</button>`).join("")}</div>
+    ${list.length?list.map(wishRow).join("")
+      :`<div class="empty" style="padding:26px 10px"><div style="font-size:32px">⭐</div>
+        <h3>${S.wq?"找不到符合的許願":emptyT}</h3>
+        ${S.wq?`<p>換個關鍵字試試看。</p>`:""}</div>`}`;
+}
+function wishSearch(v){ S.wq=v; const el=$("#wlistwrap"); if(el) el.innerHTML=wishListInner(); }
+function setWTab(k){ S.wtab=k; const el=$("#wlistwrap"); if(el) el.innerHTML=wishListInner(); }
+function setWSort(v){ S.wsort=v; const el=$("#wlistwrap"); if(el) el.innerHTML=wishListInner(); }
+/* 許願商品視窗：大圖、單價、數量 −/＋（1～99）、小計、加入購物車；下面保留原本的許願細節（進度、預算、分享到許願牆） */
+function wishItem(id){
+  const w=DB.wishes.find(x=>x.id===id); if(!w) return; wishPool(w);
+  S._wq=Math.min(99,Math.max(1,parseInt(w.qty,10)||1)); S._wid=id;
+  const s=WST[w.st]||WST.parsing;
+  openSheet("許願商品",`
+    <div class="wbig ${w.img?"":"noimg"}">${w.img?`<img class="zoomable" src="${esc(w.img)}" alt="" onclick="lightbox('img','${jsq(w.img)}','${jsq(w.title)}')" onerror="imgExpired()">`:"⭐"}</div>
+    <b style="font-size:16.5px;font-weight:800;line-height:1.45;display:block">${esc(w.title)}</b>
+    <div class="between" style="margin-top:6px"><span class="tiny dim">${nf(w.want||1)} 人想要</span>
+      <span>${w.price!=null?`單價 <b class="wprice" style="font-size:17px">NT$${nf(w.price)}</b>`:`<span class="wprice tbd">等報價</span>`}</span></div>
+    ${w.canOrder?`<div class="between" style="margin-top:14px">
+        <div class="qtystep" role="group" aria-label="數量"><button type="button" onclick="wishQty(-1)" aria-label="減少">−</button><span id="wqv">${S._wq}</span><button type="button" onclick="wishQty(1)" aria-label="增加">＋</button></div>
+        <div style="text-align:right"><span class="tiny dim">小計</span><div class="wprice" style="font-size:18px" id="wsub">NT$${nf(w.price*S._wq)}</div></div></div>`
+      :`<div class="alert ${w.tab==="unavailable"?"beni":"gold"}" style="margin-top:12px"><b>${esc(s.t)}</b><br>${esc(s.d)}</div>`}
+    <details class="fold" style="margin-top:12px"><summary>許願細節</summary><div class="foldbody">
+      <div class="tiny dim" style="line-height:1.8">${esc(w.src)}許願・${esc(w.at||"")}・想要 ${w.qty||1} 件${w.note?`<br>備註：${esc(w.note)}`:""}</div>
+      ${progLine(w)}${budgetBlock(w)}${wishWallLine(w)}
+      ${w.st==="nostock"?`<div class="row" style="margin-top:10px">
+        <button class="btn quiet sm" style="flex:1" onclick="closeSheet();wishKeep('${jsq(w.id)}')">保留到下一團</button>
+        <button class="btn danger sm" onclick="closeSheet();wishDrop('${jsq(w.id)}')">刪除</button></div>`:""}
+    </div></details>`,
+    w.canOrder?`<button class="btn primary block" onclick="wishAdd('${jsq(w.id)}',this)">加入購物車</button>`
+      :`<button class="btn quiet block" onclick="closeSheet()">關閉</button>`);
+}
+function wishQty(d){
+  const w=DB.wishes.find(x=>x.id===S._wid); S._wq=Math.min(99,Math.max(1,S._wq+d));
+  const v=$("#wqv"); if(v) v.textContent=S._wq;
+  const sub=$("#wsub"); if(sub&&w&&w.price!=null) sub.textContent="NT$"+nf(w.price*S._wq);
+}
+async function wishAdd(id,btn){
+  const w=DB.wishes.find(x=>x.id===id); if(!w||!w.canOrder) return;
+  const qty=S._wq;
+  await busy("tocart:"+id,btn,async()=>{
+    try{
+      const r=await API.wishToCart(id,qty);
+      if(r&&r.cart_item){ const l=M.cart(r.cart_item), i=S.cart.findIndex(x=>x.cid&&x.cid===l.cid);
+        if(i>=0){ l.k=S.cart[i].k; S.cart[i]=l; } else S.cart.push(l); }
+      else {                                   // 示範模式：自己放一筆
+        const old=S.cart.find(x=>x.src==="wish"&&x.ref===id&&!x.locked);
+        if(old) old.q=Math.min(99,old.q+qty);
+        else S.cart.push({k:"W"+id+"-"+Date.now(),src:"wish",ref:id,n:w.title,e:"⭐",p:w.price,jpy:null,q:qty,max:99,conf:"high",st:"confirmed",img:w.img||null,locked:false,cancel:null});
+        if(w.tab!=="opened"){ w.st="converted"; w.canOrder=false; }
+      }
+      closeSheet(); syncBadge(true); render(); toast(`已加入購物車 × ${qty}，可以跟其他商品一起結帳`,2400);
+      if(!CFG.mock){ try{ DB.wishes=(await req("/wishes/list",{retry:0})||[]).map(M.wish); render(); }catch(_){} }
+    }catch(_){ /* call() 已提示 */ }
+  });
+}
 function quotedWishes(){ return DB.wishes.filter(x=>x.st==="quoted").length; }
 function goMyWish(){ S.wishView="mine"; go("wish"); }
 function vWish(){
@@ -3199,59 +3367,61 @@ function vWish(){
 }
 function vWishMine(){
   return `
-    ${pageHead("MAKE A WISH","許個願","這次沒有的商品，把照片、連結或文字丟進來，小幫手在日本現場幫你找")}
-    <div class="sechead" style="margin-top:4px"><h2 style="flex:1">我的願望 <span class="dim tiny" style="font-weight:400">${DB.wishes.length} 項</span></h2>
+    <div class="wtools"><h2>我的許願（${DB.wishes.length}）</h2>
+      <select aria-label="排序" onchange="setWSort(this.value)">
+        <option value="want" ${S.wsort!=="new"?"selected":""}>依想要人數</option>
+        <option value="new" ${S.wsort==="new"?"selected":""}>最新</option></select>
       <button class="btn soft sm" onclick="wishQuick()">＋許個願</button></div>
-    ${DB.wishes.length?DB.wishes.map(w=>{const s=WST[w.st];
-      return `<div class="wish">
-        <div class="row" style="align-items:flex-start">
-          ${w.img?`<img class="pv zoomable" src="${w.img}" alt="" onerror="imgExpired()" onclick="lightbox('img','${jsq(w.img)}','${jsq(w.title)}')">`:""}
-          <div style="flex:1;min-width:0">
-            <div class="oid">${esc(w.src)}許願・${esc(w.at)}</div>
-            <b style="font-size:14px;font-weight:700;line-height:1.45;display:block;margin-top:2px">
-              ${w.st==="parsing"&&CFG.mock?`<span class="spin"></span> `:""}${esc(w.title)}</b>
-            ${w.note?`<div class="tiny dim">備註：${esc(w.note)}</div>`:""}
-            <div class="tiny dim">數量 ${w.qty}</div></div>
-          <span class="pill ${s.c}" style="flex:none">${s.t}</span></div>
-        <div class="tiny dim" style="margin-top:7px">${s.d}${w.orderId?`（${w.orderId}）`:""}</div>
-        ${progLine(w)}
-        ${budgetBlock(w)}
-        ${w.st==="quoted"?`<div class="between" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)">
-          <div><span class="tiny dim">報價</span>
-            <span style="font-weight:900;font-size:16px;color:var(--pine-deep);margin-left:6px">NT$${nf(w.quote)} / 件</span>
-            <div class="tiny dim">小計 NT$${nf(w.quote*w.qty)}</div></div>
-          <button class="btn primary sm" onclick="wishToCart('${w.id}')">加入購物車</button></div>`:""}
-        ${w.st==="nostock"?`<div class="row" style="margin-top:10px">
-          <button class="btn quiet sm" style="flex:1" onclick="wishKeep('${w.id}')">保留到下一團</button>
-          <button class="btn danger sm" onclick="wishDrop('${w.id}')">刪除</button></div>`:""}
-        ${wishWallLine(w)}
-      </div>`;}).join("")
-    :`<div class="empty" style="padding:30px 10px"><div style="font-size:36px">⭐</div>
-        <h3>還沒有許願紀錄</h3><p>按「＋許個願」，傳照片、貼連結或打文字都可以。</p>
-        <button class="btn primary" onclick="wishQuick()">＋許個願</button></div>`}
+    <div class="search" style="margin-bottom:10px"><span class="dim">🔍</span>
+      <input id="wq" value="${esc(S.wq||"")}" placeholder="搜尋我的許願" oninput="wishSearch(this.value)"></div>
+    <div id="wlistwrap">${wishListInner()}</div>
     <p class="tiny dim" style="text-align:center;margin:6px 0 8px">許願不代表保留名額，以小幫手現場實際採購為準</p>
     <button class="ecard" style="width:100%;flex-direction:row;align-items:center;gap:12px;margin-bottom:8px" onclick="setWV('wall')">
       <span style="font-size:24px">🙋</span><span style="text-align:left;flex:1"><b class="sm">看看大家許了什麼</b>
       <span class="tiny dim" style="display:block">別人想要的你也想要？按 +1 一起許</span></span><span class="dim">›</span></button>`;
 }
+/* 購物車裡已確認（已送小幫手採買）但還沒結帳的品項：在「我的訂單」最上面列出來，客人才不會以為沒人在處理 */
+function pendCheckout(){ return S.cart.filter(l=>l.st!=="pending"); }
+function pendQty(){ return pendCheckout().reduce((a,l)=>a+l.q,0); }
+function pendSection(){
+  const C=pendCheckout(); if(!C.length) return "";
+  const qty=pendQty(), sub=C.reduce((a,l)=>a+(l.p||0)*l.q,0), noPrice=C.some(l=>!l.p);
+  return `<section class="pendbox" id="pendCheckout">
+    <div class="between"><h3>已送採買・待結帳 ${qty} 件</h3><span class="tiny dim">小計 NT$${nf(sub)}${noPrice?"＋待報價":""}</span></div>
+    <p class="tiny dim" style="margin:4px 0 8px;line-height:1.6">小幫手已經在幫你買，結帳後會變成正式訂單。</p>
+    <div>${C.slice(0,5).map(l=>`<div class="prow">
+      <div class="pth">${l.img?`<img src="${esc(l.img)}" alt="" onerror="imgExpired()">`:l.e}</div>
+      <div style="flex:1;min-width:0"><div class="sm" style="font-weight:600;line-height:1.4">${esc(lineTitle(l))}</div>
+        <div class="tiny dim">× ${l.q}${l.cancel==="requested"?`・<span style="color:var(--gold);font-weight:700">取消申請審核中</span>`:l.cancel==="rejected"?`・<span style="color:var(--beni);font-weight:700">店家未同意取消</span>`:""}</div></div>
+      <div class="sm" style="font-weight:800;color:var(--pine-deep)">${l.p?`NT$${nf(l.p*l.q)}`:`<span class="tiny" style="color:var(--gold)">待報價</span>`}</div></div>`).join("")}
+      ${C.length>5?`<div class="tiny dim" style="padding-top:6px">還有 ${C.length-5} 項，去購物車看全部</div>`:""}</div>
+    <button class="btn primary block" style="margin-top:10px" onclick="go('cart')">去結帳</button></section>`;
+}
 function vOrders(){
   const live=DB.orders.filter(o=>!o.exception&&o.st<4), done=DB.orders.filter(o=>o.exception||o.st>=4);
+  const pq=pendQty();
   let rows=S.oFilter==="live"?live:S.oFilter==="done"?done:[];
   const stage=S.oFilter==="live"&&S.oStage&&STAGES[S.oStage];
   if(stage) rows=rows.filter(stage.f);
   return `<div class="wrap">
+    ${pendSection()}
     ${freeCard()}
     ${pageHead("YOUR LITTLE PARCELS","可愛，走到哪了？","訂單、對帳單、取貨進度都在這裡")}
     <button class="btn quiet block" style="margin-bottom:10px" onclick="scanPickup()">
       掃描包裹條碼，直接找到訂單</button>
     <div class="seg" style="grid-template-columns:1fr 1fr 1fr">
-      <button class="${S.oFilter==="live"?"on":""}" onclick="setOF('live')">進行中 ${live.length}</button>
+      <button class="${S.oFilter==="live"?"on":""}" onclick="setOF('live')" data-live="${live.length}" data-pend="${pq}">進行中 ${live.length}${pq?`<span class="segsub">＋${pq} 件待結帳</span>`:""}</button>
       <button class="${S.oFilter==="done"?"on":""}" onclick="setOF('done')">已完成 ${done.length}</button>
       <button class="${S.oFilter==="stmt"?"on":""}" onclick="setOF('stmt')">對帳單 ${DB.stmts.length}</button></div>
     <div style="height:12px"></div>
     ${stage?`<div class="chipbar">只看「${stage.t}」<button onclick="setOF('live')">看全部 ✕</button></div>`:""}
     ${S.oFilter==="live"&&!stage?shipPanel():""}
     ${S.oFilter==="stmt"?vStmt():rows.length?rows.map(orderCard).join("")
+      :S.oFilter==="live"&&pq?`<p class="tiny dim" style="text-align:center;margin:14px 0;line-height:1.7" data-empty="pend">
+        還沒有成立的訂單。上面 ${pq} 件已經在採買，結帳後就會出現在這裡。</p>`
+      :S.oFilter==="live"&&S.cart.length?`<div class="alert gold" data-empty="cart" style="text-align:center">
+        還沒有成立的訂單。購物車有 <b>${S.cart.length}</b> 筆等你確認，確認後小幫手才會採買。
+        <button class="btn primary sm" style="margin-top:8px" onclick="go('cart')">去購物車確認</button></div>`
       :`<div class="empty" style="padding:40px 10px"><div style="font-size:36px">📦</div>
         <h3>${S.oFilter==="live"?"目前沒有進行中的訂單":"還沒有已完成的訂單"}</h3>
         <p>${S.oFilter==="live"?"到本次商品挑幾樣，或到許願區提出需求。":"訂單送達後會歸檔到這裡。"}</p>
