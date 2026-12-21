@@ -864,6 +864,12 @@ async function req(path,{method="GET",body=null,idem=null,retry=CFG.retry}={}){
   if(CFG.mock) return mockApi(path,method,body);
   const ctl=new AbortController();
   const timer=setTimeout(()=>ctl.abort(),CFG.timeout);
+  if(AUTH.idToken&&!tokenFresh(AUTH.idToken)){
+    // 開著 LINE 太久，快取的 ID Token 過期了：先問 LIFF 有沒有新的，沒有就重新登入，不送一輪必然失敗的請求
+    let t=null; try{ t=liff.getIDToken(); }catch(_){}
+    if(t&&tokenFresh(t)) AUTH.idToken=t;
+    else{ clearTimeout(timer); relogin("expired-before-send"); throw new ApiErr("RELOGIN","登入已過期，正在重新登入…"); }
+  }
   const headers={"Content-Type":"application/json"};
   if(AUTH.idToken) headers["Authorization"]="Bearer "+AUTH.idToken;
   if(idem) headers["Idempotency-Key"]=idem;
@@ -875,7 +881,10 @@ async function req(path,{method="GET",body=null,idem=null,retry=CFG.retry}={}){
     if(env&&env.ok===true) return env.data;
     const code=env&&env.error&&env.error.code || (res.status===401?"UNAUTHENTICATED":res.status>=500?"INTERNAL":"ERROR");
     const msg =env&&env.error&&env.error.message || (res.status>=500?"系統忙碌中，稍後再試":"請求無法完成");
-    if(res.status===401) AUTH.ready=false;
+    if(res.status===401){
+      AUTH.ready=false;
+      if(isExpiredMsg(code+" "+msg)){ relogin("401-expired"); throw new ApiErr("RELOGIN","登入已過期，正在重新登入…",{status:401}); }
+    }
     throw new ApiErr(code,msg,{status:res.status,details:env&&env.error&&env.error.details||null});
   }catch(e){
     clearTimeout(timer);
@@ -893,7 +902,7 @@ ApiErr.prototype=Object.create(Error.prototype);
 async function call(path,opt,label){
   NET.busy++; paintNet();
   try{ const r=await req(path,opt); NET.lastError=null; return r; }
-  catch(e){ NET.lastError=e; toast((label?label+"：":"")+e.message,2800); throw e; }
+  catch(e){ NET.lastError=e; if(e.code!=="RELOGIN") toast((label?label+"：":"")+e.message,2800); throw e; }
   finally{ NET.busy--; paintNet(); }
 }
 function paintNet(){
@@ -1205,14 +1214,54 @@ function maintenance(){
   const nav=$(".tabs"); if(nav) nav.style.display="none";
 }
 
-/* LINE 登入憑證過期時重新登入一次；同一分頁只試一次，避免後端設定錯誤時無限跳轉 */
-function relogin(){
-  if(!ENV.sdk) return false;
+/* LINE 的 ID Token 過期處理
+   liff.getIDToken() 會一直回傳快取在瀏覽器裡的 token，客人開著 LINE 超過效期（約 1 小時）、
+   甚至關掉 LIFF 再開，都可能拿到同一顆已過期的 token，後端就全部回 401「IdToken expired」。
+   解法：送出前先看 token 的 exp，過期或剩不到 60 秒就 liff.logout() 清掉快取再 liff.login() 拿新的。
+   同一個分頁（sessionStorage）最多試 2 次，再失敗就請客人關掉重開，避免無限跳轉。 */
+var RELOGIN={key:"relogin_n",max:2,going:false,skewMs:60000};
+function jwtExp(tok){
   try{
-    if(sessionStorage.getItem("relogin")) return false;
-    sessionStorage.setItem("relogin","1");
-    liff.logout(); liff.login({redirectUri:cleanHref()}); return true;
-  }catch(_){ return false; }
+    const b=tok.split(".")[1].replace(/-/g,"+").replace(/_/g,"/");
+    const j=JSON.parse(decodeURIComponent(escape(atob(b+"===".slice((b.length+3)%4)))));
+    return typeof j.exp==="number"?j.exp:null;
+  }catch(_){ return null; }
+}
+/* 解不開（格式不是 JWT）就交給後端判斷，不在前台擋 */
+function tokenFresh(tok){ const exp=jwtExp(tok); return exp==null || exp*1000-Date.now()>RELOGIN.skewMs; }
+function isExpiredMsg(t){ return /expired|登入已失效|已過期|TOKEN_EXPIRED/i.test(String(t||"")); }
+function reloginCount(){ try{ return +sessionStorage.getItem(RELOGIN.key)||0; }catch(_){ return 0; } }
+function relogin(why){
+  if(CFG.mock||!ENV.sdk) return false;
+  if(RELOGIN.going) return true;                 // 同時好幾支 API 都發現過期，只處理一次
+  RELOGIN.going=true;
+  AUTH.ready=false; AUTH.idToken=null;
+  const n=reloginCount();
+  if(n>=RELOGIN.max){ reloginFailed(); return true; }
+  try{ sessionStorage.setItem(RELOGIN.key,String(n+1)); }catch(_){}
+  splash();
+  const href=cleanHref();
+  try{ liff.logout(); }catch(_){}
+  try{ liff.login({redirectUri:href}); }catch(_){}
+  // 在 LINE 內 liff.login() 可能不跳轉；重新整理後 liff.init 會自動登入、拿到新的 token。
+  // 外部瀏覽器會跳到 LINE 登入頁（正常），不要搶著重新整理。
+  if(ENV.inClient) setTimeout(()=>{ try{ location.replace(href); }catch(_){ location.reload(); } },1200);
+  return true;
+}
+function reloginFailed(){
+  const el=$("#view"); if(!el) return;
+  el.innerHTML=`<div class="wrap"><div class="empty" id="reloginFailed" style="padding:70px 22px">
+    <div style="font-size:38px">🔑</div>
+    <h3>LINE 登入已過期</h3>
+    <p>請關閉這個頁面後重新開啟。<br>如果一直出現，請先關閉 LINE 再開一次，或直接在聊天室找小幫手。</p>
+    <button class="btn primary" style="margin-top:16px" onclick="closeApp()">關閉頁面</button>
+    <button class="btn quiet" style="margin-top:8px" onclick="retryLogin()">再試一次</button></div></div>`;
+  const nav=$(".tabs"); if(nav) nav.style.display="none";
+}
+/* 客人自己按「再試一次」才重新計數，不會自動無限重試 */
+function retryLogin(){
+  try{ sessionStorage.removeItem(RELOGIN.key); }catch(_){}
+  RELOGIN.going=false; relogin("user-retry");
 }
 
 /* 後端有回應、但資料載不完整時的畫面（例如登入逾時、單一端點出錯） */
@@ -1293,6 +1342,7 @@ async function initLiff(){
     if(!AUTH.idToken){                              // LIFF 沒開 openid 權限時會是 null，之後每支 API 都 401
       toast("LINE 登入資訊不完整，請稍後再試或聯絡官方客服",3200); loadFailed(); return false;
     }
+    if(!tokenFresh(AUTH.idToken)){ relogin("expired-at-init"); return false; }   // 不先送一輪必然失敗的請求
     AUTH.ready=true; ENV.ready=true;
     loadLineExtras();
     routeDeepLink();
@@ -1431,11 +1481,12 @@ async function boot(){
   }catch(e){
     /* 正式模式載不到資料時不能退回示範資料：客人會看到假的團次與訂單，還可能照著操作 */
     if(!CFG.mock){
-      if(e&&e.code==="UNAUTHENTICATED"&&relogin()) return;
+      if(e&&e.code==="RELOGIN") return;
+      if(e&&e.code==="UNAUTHENTICATED"&&relogin("401")) return;
       loadFailed(); return;
     }
   }
-  try{ sessionStorage.removeItem("relogin"); }catch(_){}
+  try{ sessionStorage.removeItem(RELOGIN.key); }catch(_){}
   document.body.classList.remove("guest");
   const nav=$(".tabs"); if(nav) nav.style.display="";   // 從維護或載入失敗畫面恢復
   render();
