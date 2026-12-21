@@ -16,7 +16,7 @@ const ORDERS = [
   ORD('O-1S', '已報價', { statement_id: 'S-1' }),
   ORD('O-B', '已購買', { status_log: [{ to_status: '待確認', ts: iso(now - 5 * 864e5) }, { to_status: '已報價', ts: iso(now - 4 * 864e5) }, { to_status: '已購買', ts: iso(now - 2 * 864e5) }] }),
   ORD('O-2', '已到貨'),
-  ORD('O-3', '已出貨'),
+  ORD('O-3', '已出貨', { shipments: [{ carrier: '7-11', tracking_no: null }] }),
   ORD('O-4', '已送達'),
   ORD('O-X', '缺貨'),
   ORD('O-U', '海關查驗中')];
@@ -64,14 +64,21 @@ const ORDERS = [
     const a = bg('已報價'), b = bg('已購買'), c = bg('已到貨'); return !!a && !!b && !!c && a !== b && b !== c && a !== c; });
   r.unknown_raw = await page.evaluate(() => { const c = [...document.querySelectorAll('details.order')].find(d => d.querySelector('.oid').textContent.trim() === 'O-U');
     return c.querySelector('summary .pill').textContent.trim() + '|' + c.querySelector('.sumnote').textContent.trim(); });
+  // 不再有「已收到」按鈕；已出貨說明；沒有單號顯示「單號待更新」
+  r.no_received_btn = await page.evaluate(() => ![...document.querySelectorAll('#view button')].some(b => /收到/.test(b.textContent)) && typeof confirmGot === 'undefined' && !('received' in API));
+  r.shipped_note = await page.evaluate(() => { const c = [...document.querySelectorAll('details.order')].find(d => d.querySelector('.oid').textContent.trim() === 'O-3');
+    return c.querySelector('[data-shipped]').textContent.trim() + '|' + c.textContent.includes('單號待更新'); });
   // 截圖：已報價、已購買
-  for (const id of ['O-1', 'O-B']) {
+  for (const id of ['O-1', 'O-B', 'O-3']) {
     await page.evaluate(id => { const c = [...document.querySelectorAll('details.order')].find(d => d.querySelector('.oid').textContent.trim() === id); c.querySelector('.tl').scrollIntoView({ block: 'center' }); }, id);
     await page.waitForTimeout(200); await page.screenshot({ path: `${out}/s-${id}.png` });
   }
   // 「已完成」分頁有已送達、缺貨，沒有已購買
   await page.evaluate(() => setOF('done')); await page.waitForTimeout(200);
   r.done_ids = await page.$$eval('#view details.order .oid', a => a.map(x => x.textContent.trim()).join(','));
+  await page.evaluate(() => { S.open.add('O-4'); S.open.add('O-4-tl'); render(); }); await page.waitForTimeout(200);
+  r.delivered_readonly = await page.evaluate(() => { const c = [...document.querySelectorAll('details.order')].find(d => d.querySelector('.oid').textContent.trim() === 'O-4');
+    return c.querySelector('.tl').dataset.step + '|' + ![...c.querySelectorAll('button')].some(b => /收到|送達/.test(b.textContent)); });
   r.pageerrors = errs;
   console.log(JSON.stringify(r, null, 1));
   await b.close();

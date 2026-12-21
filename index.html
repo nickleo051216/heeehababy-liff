@@ -944,7 +944,6 @@ var API={
   inboxList    : (before)=>G_("/inbox/list?limit=30"+(before?"&before="+encodeURIComponent(before):""),"載入通知"),
   inboxRead    : (b)=>P_("/inbox/read",b,"標為已讀"),
   staffJoin    : (code)=>P_("/staff/join",{code},"邀請碼"),
-  received     : (oid)=>P_("/orders/received",{order_id:oid},"回報收到"),
   track        : (oid)=>G_("/shipments/track?order_id="+encodeURIComponent(oid),"查詢物流"),
   stmtList     : ()=>G_("/statements/list","載入對帳單"),
   reportTransfer:(sid,last5,shot)=>P_("/statements/report-transfer",shot?{statement_id:sid,last5,screenshot:shot}:{statement_id:sid,last5},"回報付款","report:"+sid),
@@ -3508,7 +3507,6 @@ function orderCard(o){
       <details class="fold" style="margin-top:10px" ${S.open.has(o.id+"-tl")?"open":""} ontoggle="fold('${o.id}-tl',this.open)">
         <summary>訂單進度<span class="sumnote">目前：${esc(stLabel(o))}</span></summary>
         <div class="foldbody">${progress5(o)}</div></details>
-      ${o.st===3?`<button class="btn quiet block" style="margin-top:10px" onclick="confirmGot('${o.id}')">我已收到</button>`:""}
       ${o.st===4?`<button class="btn ghost block" style="margin-top:10px" onclick="reorder('${o.id}')">再買一次</button>`:""}
     </div></details>`;
 }
@@ -3523,6 +3521,7 @@ function progress5(o){
       ${!o.stmt?`<button class="btn primary sm" style="margin-top:6px" onclick="earlyAsk()">現在就結帳</button>`
         :o.pay!=="已核對"?`<button class="btn primary sm" style="margin-top:6px" onclick="payStmt('${jsq(o.stmt)}')">去付款</button>`:""}`;
     if(i===1) return `<span class="tlnote">小幫手已在日本買到，回台後會通知你</span>`;
+    if(i===3) return `<span class="tlnote" data-shipped="1">已寄出，請留意取貨通知；有物流單號時可以點來查件</span>`;
     return "";
   };
   return `<div class="tl" data-step="${cur}">${o.unk?`<div class="tiny dim" style="margin-bottom:8px">目前狀態：${esc(o.unk)}</div>`:""}${STEP5.map((t,i)=>`
@@ -3747,11 +3746,7 @@ async function doStaffJoin(){
       `<button class="btn quiet block" onclick="closeSheet()">知道了</button>`);
   }catch(_){}
 }
-function confirmGot(oid){
-  const o=DB.orders.find(x=>x.id===oid);
-  const prev=o.st; o.st=4; o.log[4]=now(); render(); toast("已回報收到，謝謝！");
-  API.received(oid).catch(()=>{ o.st=prev; render(); });
-}
+/* 12/21：不再請客人按「已收到」。已送達由店主標記，或出貨滿 7 天自動結案；客人端只顯示 */
 
 /* ---------- 對帳單（半月結算 + 回報末五碼） ---------- */
 function vStmt(){
