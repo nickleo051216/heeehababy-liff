@@ -985,7 +985,7 @@ var M={
     return {k:"S"+c.cart_id,cid:c.cart_id,src,ref:src==="broadcast"?c.ref:(c.ref||c.cart_id),n:c.name,nja:c.name_ja||"",
       e:ICON[c.source]||"🛍️",p:c.price_twd,jpy:c.jpy_taxed,q:c.qty,max:99,conf:c.ai_confidence||"high",size:c.size||null,
       st:c.status,note:c.note||"",img:c.image_url||null,file:c.file_name||null,ocrDone:c.ocr_done,
-      locked:!!c.locked,cancel:c.cancel_status||null,
+      locked:!!c.locked,cancel:c.cancel_status||null,trusted:typeof c.price_trusted==="boolean"?c.price_trusted:null,
       ocrStatus:c.ocr_status||null,ocrMsg:c.ocr_message||null,
       at:c.created_at?new Date(c.created_at).getTime():null}; },
   wish:(w)=>wishPool({id:w.wish_id,src:w.ref_url?"連結":w.file_name?"照片":"文字",title:w.name||w.item_name,note:w.note||"",
@@ -1455,6 +1455,7 @@ function applyHome(home){
   if(home.shop.ship_fee) Object.assign(FX,home.shop.ship_fee);   // 運費以後台設定為準
   if(home.shop.ship_free) Object.assign(SHIP_FREE,home.shop.ship_free);
   SHOP.showTrip = typeof home.shop.show_trip_card==="boolean" ? home.shop.show_trip_card : null;
+  SHOP.autoQuote = home.shop.auto_quote!==false;     // 後台關掉自動報價時，一律照舊「待小幫手確認」
   if(Array.isArray(home.price_table)) PRICE_TABLE=home.price_table.map(r=>[r.jpy_taxed_max,r.twd]);
   Object.assign(SHOP,{name:home.shop.name,bankName:home.shop.bank_name,bankCode:home.shop.bank_code,
     bankAccount:home.shop.bank_account,bankHolder:home.shop.bank_holder||"",payDeadlineDays:home.shop.payment_deadline_days,
@@ -2186,6 +2187,15 @@ async function savePrefs(btn){
 }
 function setPick(v){S.pick=v;render();}
 function setInv(v){S.inv=v;render();}
+/* 自動報價（第 3 輪）：結帳時每個品項都有「可信的價格」，後端會直接把訂單建成「已報價」，運費也算好。
+   可信 = 有價格，而且不是 AI 信心 low（喊單、許願報價、客人手動改過的都算）；後端有回 price_trusted 就以後端為準。
+   這裡只負責「送出前的說明文字」；送出後實際是不是已報價，一律看後端回的 order.status。 */
+function priceTrusted(l){
+  if(!l||!(l.p>0)) return false;
+  if(typeof l.trusted==="boolean") return l.trusted;
+  return l.conf!=="low";
+}
+function autoQuoteAll(C){ return SHOP.autoQuote!==false && C.length>0 && C.every(priceTrusted); }
 async function reviewOrder(){
   await freshHome();                 // 運費、免運門檻、匯款資訊以店家最新設定為準
   const C=checkoutLines();
@@ -2205,7 +2215,8 @@ function reviewSheet(C,sums,changedMsg){
     ${changedMsg?`<div class="alert beni" id="priceChanged" style="margin:0 0 10px"><b>金額有更新，請再確認一次</b><br>${esc(changedMsg)}</div>`:""}
     <div class="list">${C.map(l=>
       `<div class="item">${phThumb(l.img,l.e,lineTitle(l))}<div class="info">
-        <b>${esc(lineTitle(l))}</b><div class="tiny dim">× ${l.q}　<span class="pill ${SRC[l.src].c}" style="padding:1px 7px;font-size:10.5px">${SRC[l.src].e} ${SRC[l.src].t}</span>${l._chg?`　<b style="color:var(--beni)">單價已更新</b>`:""}</div></div>
+        <b>${esc(lineTitle(l))}</b><div class="tiny dim">× ${l.q}　<span class="pill ${SRC[l.src].c}" style="padding:1px 7px;font-size:10.5px">${SRC[l.src].e} ${SRC[l.src].t}</span>${l._chg?`　<b style="color:var(--beni)">單價已更新</b>`:""}</div>
+        ${SHOP.autoQuote!==false&&!priceTrusted(l)?`<div class="tiny" data-unquoted="1" style="color:var(--gold);font-weight:700;margin-top:2px">${l.p?"金額待店家確認":"待店家報價"}</div>`:""}</div>
         <div class="sm" style="font-weight:700;align-self:center">${l.p?`NT$${nf(l.p*l.q)}`:"待報價"}</div></div>`).join("")}</div>
     <div class="sumbox" style="margin-top:12px">
       <div class="sumrow"><span>商品小計</span><span>NT$${nf(sums.sub)}</span></div>
@@ -2219,8 +2230,10 @@ function reviewSheet(C,sums,changedMsg){
       <div class="sumrow"><span>發票</span><span>${esc(invText())}</span></div>
       ${S.note?`<div class="sumrow"><span>備註</span><span style="text-align:right;max-width:62%">${esc(S.note)}</span></div>`:""}
     </div>
-    <p class="tiny" style="margin:10px 2px 0;color:var(--beni);line-height:1.7">
-      送出後由小幫手現場確認，確認後計入${stmtDaysText()?stmtDaysText()+"的":"下一張"}對帳單。</p>`,
+    ${autoQuoteAll(C)?`<p class="tiny" id="quoteNote" data-auto="1" style="margin:10px 2px 0;color:var(--pine-deep);font-weight:700;line-height:1.7">
+      送出後金額就確定了，可以直接結帳付款。</p>`
+    :`<p class="tiny" id="quoteNote" data-auto="0" style="margin:10px 2px 0;color:var(--beni);line-height:1.7">
+      送出後由小幫手現場確認，確認後計入${stmtDaysText()?stmtDaysText()+"的":"下一張"}對帳單。${SHOP.autoQuote!==false&&C.some(l=>!priceTrusted(l))?"標示「金額待店家確認」的品項確認後才會報價。":""}</p>`}`,
     `<button class="btn primary block" onclick="checkout(this)">${changedMsg?"用新金額送出":"確認送出"}・NT$${nf(sums.total)}</button>`);
 }
 /* 409 CANCEL_PENDING：結帳裡有品項正在申請取消。把那幾筆標成取消審核中，回購物車 */
@@ -2248,16 +2261,16 @@ function checkout(btn){
   if(!C.length)return;
   if(!CFG.mock) return checkoutLive(C,btn);
   if(LOCK.has("checkout")) return;
-  const sub=C.reduce((a,l)=>a+(l.p||0)*l.q,0), ship=shipFee(S.pick,sub), d=new Date(); DB.seq++;
+  const sub=C.reduce((a,l)=>a+(l.p||0)*l.q,0), ship=shipFee(S.pick,sub), d=new Date(), aq=autoQuoteAll(C); DB.seq++;
   const o={id:`ORD-2609${pad(d.getDate())}-${pad(DB.seq)}`,
-    trip:TRIP.name,date:`${d.getMonth()+1}/${pad(d.getDate())}`,st:0,pay:"待付款",
+    trip:TRIP.name,date:`${d.getMonth()+1}/${pad(d.getDate())}`,st:aq?1:0,pay:"待付款",
     split_shipped:false,stmt:null,
     items:C.map((l,i)=>({id:"I-"+DB.seq+"-"+i,n:l.n,q:l.q,p:l.p||0,e:l.e,src:l.src,jpy:l.jpy||0,ist:"待採買",size:l.size||null})),shipGroup:null,parent:null,
     total:sub+ship,ship,
     pickup:S.pick==="cvs"?DB.me.pickup:"宅配到府",
     pickupAddr:S.pick==="cvs"?DB.me.pickupAddr:DB.me.addr,
     inv:invText(),
-    note:S.note,log:{0:now()},splits:null};
+    note:S.note,log:aq?{0:now(),1:now()}:{0:now()},splits:null};
   DB.orders.unshift(o); const kept=S.cart.filter(l=>l.st==="pending"); const sent=C.slice();
   S.cart=kept; S.note=PREFS&&PREFS.note||"";
   API.checkout({cart_ids:C.map(l=>l.cid).filter(Boolean),pickup:{type:S.pick},
@@ -2265,7 +2278,7 @@ function checkout(btn){
     .then(r=>{ if(r&&r.order_id){ const i=DB.orders.indexOf(o); if(i>=0) DB.orders[i]=M.order(r); S.open.add(r.order_id); render(); } })
     .catch(()=>{ DB.orders=DB.orders.filter(x=>x!==o); S.cart=sent.concat(kept); syncBadge(); render(); }); S.open.add(o.id); S.oFilter="live";
   closeSheet(); syncBadge(); go("orders");
-  toast(`訂單 ${o.id} 已送出，小幫手確認後計入對帳單`,2800);
+  orderPlaced(o);
   echoToChat(`🧾 已送出訂單 ${o.id}　共 ${o.items.length} 項　NT$${nf(o.total)}`);
 }
 
@@ -2284,7 +2297,7 @@ async function checkoutLive(C,btn){
     S.cart=S.cart.filter(l=>C.indexOf(l)<0); S.note=PREFS&&PREFS.note||"";
     S.open.add(o.id); S.oFilter="live";
     closeSheet(); syncBadge(); go("orders");
-    toast(`訂單 ${o.id} 已送出，小幫手確認後計入對帳單`,2800);
+    orderPlaced(o);
     echoToChat(`🧾 已送出訂單 ${o.id}　共 ${o.items.length} 項　NT$${nf(o.total)}`);
     C.forEach(l=>{ delete l._chg; });
   }catch(e){
@@ -2297,6 +2310,16 @@ async function checkoutLive(C,btn){
   });
 }
 
+/* 送出成功：訂單已經是「已報價」就直接請客人結帳；否則照舊等小幫手確認 */
+function orderPlaced(o){
+  if(o.st===1&&!o.exception&&!o.stmt){
+    openSheet("訂單成立",`<div class="alert pine" id="placedQuoted" style="margin-top:0"><b>訂單 ${esc(o.id)} 成立，金額 NT$${nf(o.total)}</b><br>金額已經確定，可以現在結帳付款。</div>
+      <p class="sm" style="line-height:1.8;color:var(--ink-2)">不急的話也可以等結算日，${stmtDaysText()?stmtDaysText()+"會":"之後會"}自動開成對帳單。</p>`,
+      `<button class="btn primary block" onclick="earlyAsk()">現在就結帳</button>
+       <button class="btn quiet block" style="margin-top:8px" onclick="closeSheet()">稍後再說</button>`);
+    // 視窗本身就是提示，不再另外跳 toast（會蓋住「現在就結帳」按鈕）
+  }else toast(`訂單 ${o.id} 已送出，小幫手確認後計入對帳單`,2800);
+}
 /* ---------- 訂單 ---------- */
 function setOF(v){S.oFilter=v;S.oStage=null;render();}
 /* 「我的」頁的訂單狀態捷徑：點了直接看那一類訂單 */
@@ -3147,7 +3170,9 @@ function cartLine(l){
         <span class="pill ${c.c}" style="padding:1px 7px;font-size:10.5px">${c.e} ${c.t}</span>
         ${l.st==="pending"&&cf&&l.conf!=="high"&&l.note!==SHOP_QUOTED_NOTE&&l.ocrStatus!=="pending"?`<span class="pill ${cf.c}" style="padding:1px 7px;font-size:10.5px">${cf.t}</span>`:""}
         ${/^小幫手現場幫你買到了/.test(l.note||"")?`<span class="pill pine" style="padding:1px 7px;font-size:10.5px" data-helper="1">🛍️ 小幫手代登</span>`:""}
-        ${l.note===SHOP_QUOTED_NOTE?`<span class="pill pine" style="padding:1px 7px;font-size:10.5px" data-shopq="1">🏷️ 店家已報價・請確認</span>`:""}</div>
+        ${l.note===SHOP_QUOTED_NOTE?`<span class="pill pine" style="padding:1px 7px;font-size:10.5px" data-shopq="1">🏷️ 店家已報價・請確認</span>`:""}
+        ${l.st!=="pending"&&l.p&&SHOP.autoQuote!==false&&!priceTrusted(l)?`<span class="pill gold" style="padding:1px 7px;font-size:10.5px" data-unquoted="1">金額待店家確認</span>`:""}</div>
+      ${l.st==="pending"&&l.p&&l.conf==="low"&&l.ocrStatus!=="pending"?`<div class="tiny" data-lowhint="1" style="color:var(--beni)">AI 不太確定這個金額，不對的話可以按「修改」；改過的價格送出後就能直接報價</div>`:""}
       <b data-title>${esc(lineTitle(l))}</b>
       ${l.size?`<div class="tiny" style="font-weight:700;color:var(--soft-ink)">尺寸 ${esc(l.size)}</div>`:""}
       ${l.nja?`<div class="tiny dim">${esc(l.nja)}</div>`:""}
