@@ -17,7 +17,7 @@ function baseState() {
     shop: { name: 'H', bank_name: '華南銀行', bank_code: '008', bank_account: '1', payment_deadline_days: 2, payways_enabled: ['bank'], ship_fee: { cvs: 70, home: 120 }, logistics_enabled: true },
     profile: { line_user_id: 'U1', nickname: '周', display_name: '周', status: '已綁定', created_at: iso(now), phone: '0912345678', home_addr: '台北市大安區測試路 1 號', recipient_name: '周小美', carrier: '/ABC1234' },
     cart: [{ cart_id: 'C1', source: 'text', name: '貝親奶瓶', price_twd: 500, qty: 1, status: 'confirmed', locked: true }],
-    orders: [], shipReqs: [], mapReqs: [], meUpdates: [], ecpayHits: 0, mapResp: 'url', result: 'ok', back: 'cart'
+    orders: [], shipReqs: [], mapReqs: [], meUpdates: [], ecpayHits: 0, mapResp: 'form', result: 'ok', back: 'cart'
   };
 }
 async function run(label, mut, steps) {
@@ -47,8 +47,10 @@ async function run(label, mut, steps) {
         case '/orders/list': return ok(ST.orders);
         case '/statements/list': return ok({ statements: [] });
         case '/ship-requests/list': return ok(ST.shipReqs);
+        case '/orders/checkout': if (ST.checkoutErr) return r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ ok: false, error: ST.checkoutErr }) });
+          return ok(ORD('O-NEW', '待確認'));
         case '/logistics/cvs-map': ST.mapReqs.push(body);
-          return ok(ST.mapResp === 'form' ? { action: 'http://demo.local/fake-ecpay', fields: { MerchantID: '2000132', LogisticsSubType: 'UNIMARTC2C', ExtraData: 'x' } } : { url: 'http://demo.local/fake-ecpay?brand=' + encodeURIComponent(body.brand) });
+          return ok(ST.mapResp === 'form' ? { action: 'http://demo.local/fake-ecpay', method: 'POST', fields: { MerchantID: '2000132', LogisticsType: 'CVS', LogisticsSubType: { '7-11': 'UNIMARTC2C', '全家': 'FAMIC2C', '萊爾富': 'HILIFEC2C', 'OK': 'OKMARTC2C' }[body.brand], IsCollection: 'N', ServerReplyURL: 'https://api.example/logistics/cvs-reply', ExtraData: 'x' } } : { url: 'http://demo.local/fake-ecpay?brand=' + encodeURIComponent(body.brand) });
         default: return ok(p.endsWith('list') ? [] : null);
       }
     }
@@ -77,7 +79,7 @@ async function run(label, mut, steps) {
     r.brand_sheet = (await page.$$('#sheet [data-brand]')).length === 4;
     await page.screenshot({ path: out + '/l2-brands.png' });
     await Promise.all([page.waitForURL(/fake-ecpay/), page.click('[data-brand="7-11"]')]);
-    r.left_to_ecpay = ST.ecpayHits === 1;
+    r.left_to_ecpay = ST.ecpayHits === 1 && ST.ecpayMethod === 'POST' && ST.ecpayBody.includes('LogisticsSubType=UNIMARTC2C') && ST.ecpayBody.includes('IsCollection=N');
     r.map_req = ST.mapReqs[0] && ST.mapReqs[0].brand === '7-11' && /liff\.line\.me\/.+\?path=cart/.test(ST.mapReqs[0].return_url);
     await page.waitForURL(/demo\.local\/\?path=cart/); await W(2200);
     r.store_after = await page.evaluate(() => DB.me.pickup + '|' + DB.me.pickupId + '|' + DB.me.pickupAddr) === '7-11 富翊門市|235711|新北市板橋區文化路一段 266 號';
@@ -153,6 +155,23 @@ async function run(label, mut, steps) {
     return r;
   });
 
+  // 4b. 後台只開放部分品牌（shop.logistics_brands）
+  await run('只開放部分品牌', ST => { ST.shop.logistics_brands = ['7-11', '全家']; }, async (page, ST, W, txt) => {
+    await page.evaluate(() => { S.pick = 'cvs'; go('cart'); }); await W(300);
+    const r = { brand_text: (await txt('[data-brandlist]')).includes('7-11・全家 都可以選') && !(await txt('[data-brandlist]')).includes('萊爾富') };
+    await page.click('[data-mapbtn]'); await W(300);
+    r.only_two = (await page.$$eval('#sheet [data-brand]', a => a.map(x => x.dataset.brand).join(','))) === '7-11,全家';
+    return r;
+  });
+
+  // 4c. 前台看起來沒問題，但後端結帳回 BAD_RECIPIENT_NAME → 跳出「取件人姓名」視窗
+  await run('結帳 BAD_RECIPIENT_NAME', ST => { Object.assign(ST.profile, { cvs_brand: '7-11', cvs_store_id: '1', cvs_store_name: '富翊門市', cvs_addr: '新北市' });
+    ST.checkoutErr = { code: 'BAD_RECIPIENT_NAME', message: '取件人姓名不符合超商規定，請填證件上的姓名' }; }, async (page, ST, W, txt) => {
+    await page.evaluate(() => { S.pick = 'cvs'; go('cart'); reviewOrder(); }); await W(600);
+    await page.click('.shfoot .btn.primary'); await W(1000);
+    return { name_sheet: await page.isVisible('#rcpn'), reason: (await txt('#rcpWhy')).includes('取件人姓名不符合超商規定') };
+  });
+
   // 5. logistics_enabled=false：完全維持手動輸入門市，也不檢查綠界姓名
   await run('開關關閉走舊流程', ST => { ST.shop.logistics_enabled = false; ST.profile.recipient_name = null; }, async (page, ST, W, txt) => {
     const r = {};
@@ -170,17 +189,18 @@ async function run(label, mut, steps) {
 
   // 6. 訂單進度：已到門市（醒目、期限、查件單號、到超商查件）、已取件、退回
   await run('訂單物流進度', ST => { ST.orders = [
-    ORD('O-ARR', '已出貨', { shipments: [{ carrier: 'UNIMARTC2C', tracking_no: 'F8820045123', status: 'arrived_store', store_name: '7-11 富翊門市', pickup_deadline: iso(now + 6 * 864e5), arrived_at: iso(now - 3600e3) }] }),
-    ORD('O-PICK', '已送達', { pickup: '全家 板橋府中店', shipments: [{ carrier: 'FAMIC2C', tracking_no: '21880099456', status: 'picked_up', store_name: '全家 板橋府中店', arrived_at: iso(now - 2 * 864e5), picked_up_at: iso(now - 864e5) }] }),
-    ORD('O-RET', '已出貨', { shipments: [{ carrier: 'HILIFEC2C', tracking_no: 'H123', status: 'returned', store_name: '萊爾富 板橋店' }] }),
-    ORD('O-NODL', '已出貨', { shipments: [{ carrier: 'UNIMARTC2C', tracking_no: 'N1', status: 'arrived_store', store_name: '7-11 板橋店', pickup_deadline: null }] }),
-    ORD('O-SHIP', '已出貨', { shipments: [{ carrier: 'OKMARTC2C', tracking_no: 'K777', status: 'shipped' }] })]; }, async (page, ST, W, txt) => {
+    ORD('O-ARR', '已出貨', { logistics: { brand: '7-11' }, shipments: [{ carrier: '7-ELEVEN 交貨便', tracking_no: 'F8820045123', status: 'arrived_store', store_name: '7-11 富翊門市', pickup_deadline: iso(now + 6 * 864e5), arrived_at: iso(now - 3600e3) }] }),
+    ORD('O-PICK', '已送達', { pickup: '全家 板橋府中店', logistics: { brand: '全家' }, shipments: [{ carrier: '全家店到店', tracking_no: '21880099456', status: 'picked_up', store_name: '全家 板橋府中店', arrived_at: iso(now - 2 * 864e5), picked_up_at: iso(now - 864e5) }] }),
+    ORD('O-RET', '已出貨', { logistics: { brand: '萊爾富' }, shipments: [{ carrier: '萊爾富店到店', tracking_no: 'H123', status: 'returned', store_name: '萊爾富 板橋店' }] }),
+    ORD('O-NODL', '已出貨', { logistics: { brand: 'UNIMART' }, shipments: [{ carrier: '7-ELEVEN 交貨便', tracking_no: 'N1', status: 'arrived_store', store_name: '7-11 板橋店', pickup_deadline: null }] }),
+    ORD('O-SHIP', '已出貨', { logistics: { brand: 'OK' }, shipments: [{ carrier: 'OK 超商店到店', tracking_no: 'K777', status: 'shipped' }] })]; }, async (page, ST, W, txt) => {
     const r = {};
     await page.evaluate(() => { S.oFilter = 'live'; go('orders'); ['O-ARR', 'O-RET', 'O-SHIP'].forEach(id => { S.open.add(id); S.open.add(id + '-tl'); }); render(); }); await W(300);
     const card = id => page.locator('details.order', { hasText: id }).first();
     r.arr_tag = (await card('O-ARR').locator('[data-tag="arrived"]').count()) === 1;
     const pb = ((await card('O-ARR').locator('[data-pickbox]').first().textContent()) || '').replace(/\s+/g, ' ');
     r.arr_box = /已到門市，請在 \d+\/\d+ 前取貨/.test(pb) && pb.includes('7-11 富翊門市') && pb.includes('F8820045123');
+    r.carrier_name_shown = (await card('O-ARR').locator('[data-shipline]').first().textContent()).includes('7-ELEVEN 交貨便');
     r.arr_track_url = await card('O-ARR').locator('[data-trackurl]').first().getAttribute('href') === 'https://eservice.7-11.com.tw/e-tracking/search.aspx';
     r.arr_timeline = await card('O-ARR').evaluate(d => d.querySelector('[data-cvsflow]').dataset.step === '4' && d.textContent.includes('目前：已到門市'));
     r.no_got_button = !(await card('O-ARR').textContent()).includes('我已收到');
