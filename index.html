@@ -153,7 +153,12 @@ details.order>summary::-webkit-details-marker{display:none}
 .tlrow.done .tldot{background:var(--pine)}
 .tlrow.now .tldot{background:var(--gold);box-shadow:0 0 0 4px var(--gold-soft)}
 .tl b{font-size:13.5px;font-weight:700;display:block}.tl span{font-size:11.5px;color:var(--ink-3)}
-.tlrow.todo b{color:var(--ink-3);font-weight:500}
+.tlrow.later b{color:var(--ink-3);font-weight:500}
+.tl .tlrow.now::before{background:var(--line)}
+.tlrow.later .tldot{width:8px;height:8px;margin:5px 2px 0;background:var(--line)}
+.tl .tlnote{display:block;font-size:12px;color:var(--ink-2);margin-top:3px;line-height:1.6}
+.pill.buy{background:#E3ECF6;color:#2F5B8A}
+.pill.arr{background:#EFE7F6;color:#5B3F7A}
 .ship{background:var(--surface-2);border-radius:11px;padding:11px 12px;margin-top:9px;border-left:3px solid var(--pine)}
 .ship.warn{border-left-color:var(--gold)}
 .alert{border-radius:11px;padding:11px 12px;font-size:12.5px;line-height:1.6;margin-top:10px}
@@ -995,10 +1000,11 @@ var M={
     voted:!!b.voted,mine:!!b.mine,quote:b.quote_twd,prog:b.progress_note||null,progAt:b.progress_at||null,budget:b.my_budget||null,dec:b.my_decision||null,
     bc:b.broadcast?{no:b.broadcast.send_id,p:b.broadcast.price_twd,left:b.broadcast.remaining,
       deadline:b.broadcast.deadline_at?fmtTs(b.broadcast.deadline_at):""}:null}),
-  order:(o)=>{ const st=OS.indexOf(o.status); const log={};
-    (o.status_log||[]).forEach(x=>{ const i=OS.indexOf(x.to_status); if(i>=0) log[i]=fmtTs(x.ts); });
+  order:(o)=>{ const bought=o.status==="已購買", st=bought?1:OS.indexOf(o.status), log={};
+    const exc=st<0&&EXC_ST.indexOf(o.status)>=0, unk=st<0&&!exc?String(o.status||""):null;   // 不認得的狀態：照原字顯示，不當成例外
+    (o.status_log||[]).forEach(x=>{ if(x.to_status==="已購買") log.b=fmtTs(x.ts); else { const i=OS.indexOf(x.to_status); if(i>=0) log[i]=fmtTs(x.ts); } });
     return {id:o.order_id,trip:(TRIP&&TRIP.code===o.batch)?TRIP.name:(o.batch||""),date:fmtDate(o.created_at),
-      st:st>=0?st:0,exception:st<0?o.status:null,pay:o.payment_status,split_shipped:!!o.split_shipped,stmt:o.statement_id,
+      st:st>=0?st:0,bought,unk,exception:exc?o.status:null,pay:o.payment_status,split_shipped:!!o.split_shipped,stmt:o.statement_id,
       shipGroup:o.ship_group_id||null,parent:o.parent_order_id||null,
       items:(o.items||[]).map(i=>({id:i.item_id||null,n:i.name,q:i.qty,p:i.unit_price_twd||0,jpy:i.jpy_taxed||0,e:ICON[i.source]||"🛍️",ist:i.item_status,src:i.source,size:i.size||null})),
       total:o.total_twd,ship:o.ship_fee_twd||0,pickup:o.pickup||"",pickupAddr:o.pickup_addr||"",recipient:o.recipient_name||"",inv:o.invoice||"",note:o.note||"",log,
@@ -1512,6 +1518,12 @@ var SRC = {
 };
 var CONF = { high:{t:"辨識清楚",c:"pine"}, medium:{t:"建議確認",c:"gold"}, low:{t:"請務必確認",c:"beni"} };
 var OS  = ["待確認","已報價","已到貨","已出貨","已送達"];
+/* 客人看到的五段進度（後端狀態：待確認→已報價→已購買→已到貨→已出貨→已送達）。
+   已報價不單獨一段，停在「待確認」；已購買在程式裡仍是 st=1（可以結帳、併單），另外記 bought */
+var STEP5 = ["待確認","已購買","已到貨","已出貨","已送達"];
+var EXC_ST = ["缺貨","已取消"];
+function step5(o){ if(o.st>=2) return o.st; return o.st===1&&o.bought?1:0; }
+function stLabel(o){ return o.unk||(o.st===1&&o.bought?"已購買":OS[o.st]); }
 var OUT="缺貨";
 var PAY = { wait:"待付款", ok:"已核對", chk:"待官方確認" };
 
@@ -1631,10 +1643,10 @@ DB={
           {id:"I-1403",n:"泡沫沐浴乳 補充包 400ml",q:1,jpy:869,p:330,e:"🧴",ist:"已到貨"}],
    total:1940,ship:70,pickup:"7-11 板橋文化門市",pickupAddr:"新北市板橋區文化路188號",
    inv:"手機載具 /AB12+3C",note:"",log:{0:"09/01 21:40",1:"09/02 10:12",2:"09/14 18:05"},splits:null},
-  {id:"ORD-20260906-021",trip:"0913 大阪團",date:"09/06",st:1,pay:"待付款",split_shipped:false,stmt:null,shipGroup:null,parent:null,
+  {id:"ORD-20260906-021",trip:"0913 大阪團",date:"09/06",st:1,bought:true,pay:"待付款",split_shipped:false,stmt:null,shipGroup:null,parent:null,
    items:[{id:"I-2101",n:"日本製 嬰兒純棉短襪 三入組",q:2,jpy:979,p:350,e:"🧦",ist:"待採買",size:"9-12cm"}],
    total:770,ship:70,pickup:"7-11 板橋文化門市",pickupAddr:"新北市板橋區文化路188號",
-   inv:"手機載具 /AB12+3C",note:"",log:{0:"09/06 12:04",1:"09/06 21:15"},splits:null},
+   inv:"手機載具 /AB12+3C",note:"",log:{0:"09/06 12:04",1:"09/06 21:15",b:"09/13 15:40"},splits:null},
   {id:"ORD-20260828-007",trip:"0817 東京團",date:"08/28",st:4,pay:"已核對",split_shipped:false,stmt:"STMT-20260901-0031",shipGroup:"SG-0012",parent:null,
    items:[{n:"Combi 自然吸韻電動吸乳器",q:1,jpy:2519,p:890,e:"🔌",ist:"已到貨"}],
    total:960,ship:70,pickup:"宅配到府",pickupAddr:"新北市板橋區文化路一段188號 5樓",
@@ -3438,8 +3450,11 @@ function orderCard(o){
   const q=o.items.reduce((a,i)=>a+i.q,0);
   const arr=o.items.filter(i=>i.ist==="已到貨"), pen=o.items.filter(i=>i.ist!=="已到貨");
   const tag=o.exception?`<span class="pill beni">${esc(o.exception)}</span>`
+          :o.unk?`<span class="pill grey">${esc(o.unk)}</span>`
           :o.st===0?`<span class="pill grey">待確認</span>`
+          :o.st===1&&o.bought?`<span class="pill buy">已購買</span>`
           :o.st===1?`<span class="pill gold">已報價</span>`
+          :o.st===2?`<span class="pill arr">已到貨</span>`
           :o.st===4?`<span class="pill pine">已送達</span>`:`<span class="pill gold">${OS[o.st]}</span>`;
   return `<details class="order" ${S.open.has(o.id)?"open":""} ontoggle="fold('${o.id}',this.open)">
     <summary><div class="between">
@@ -3491,15 +3506,29 @@ function orderCard(o){
       </div>`).join(""):""}
 
       <details class="fold" style="margin-top:10px" ${S.open.has(o.id+"-tl")?"open":""} ontoggle="fold('${o.id}-tl',this.open)">
-        <summary>訂單進度<span class="sumnote">目前：${OS[o.st]}</span></summary>
-        <div class="foldbody"><div class="tl">${OS.map((t,i)=>`
-          <div class="tlrow ${i<o.st?"done":i===o.st?"now done":"todo"}"><div class="tldot"></div>
-          <div><b>${t}</b>${o.log[i]?`<span>${o.log[i]}</span>`:""}</div></div>`).join("")}</div></div></details>
+        <summary>訂單進度<span class="sumnote">目前：${esc(stLabel(o))}</span></summary>
+        <div class="foldbody">${progress5(o)}</div></details>
       ${o.st===3?`<button class="btn quiet block" style="margin-top:10px" onclick="confirmGot('${o.id}')">我已收到</button>`:""}
       ${o.st===4?`<button class="btn ghost block" style="margin-top:10px" onclick="reorder('${o.id}')">再買一次</button>`:""}
     </div></details>`;
 }
 
+/* 五段進度：已完成、目前用主色；還沒走到的灰色小圓點＋灰字 */
+function progress5(o){
+  const cur=step5(o), at=[o.log[0],o.log.b,o.log[2],o.log[3],o.log[4]];
+  const quoted=o.st===1&&!o.bought&&!o.exception;
+  const note=i=>{
+    if(i!==cur) return "";
+    if(i===0&&quoted) return `<span class="tlnote" data-quoted="1">店家已報價 NT$${nf(o.total)}，可以先付款</span>
+      ${!o.stmt?`<button class="btn primary sm" style="margin-top:6px" onclick="earlyAsk()">現在就結帳</button>`
+        :o.pay!=="已核對"?`<button class="btn primary sm" style="margin-top:6px" onclick="payStmt('${jsq(o.stmt)}')">去付款</button>`:""}`;
+    if(i===1) return `<span class="tlnote">小幫手已在日本買到，回台後會通知你</span>`;
+    return "";
+  };
+  return `<div class="tl" data-step="${cur}">${o.unk?`<div class="tiny dim" style="margin-bottom:8px">目前狀態：${esc(o.unk)}</div>`:""}${STEP5.map((t,i)=>`
+    <div class="tlrow ${i<cur?"done":i===cur?"now done":"later"}" data-s="${i}"><div class="tldot"></div>
+    <div><b>${t}</b>${at[i]&&i<=cur?`<span>${at[i]}</span>`:""}${note(i)}</div></div>`).join("")}</div>`;
+}
 /* ---------- 出貨申請：併單／到貨先拆單寄（合約 30～32，取代舊的「申請先出貨」） ---------- */
 function pendingReq(oid){ return (DB.shipReqs||[]).find(r=>r.status==="pending"&&r.order_ids.indexOf(oid)>=0)||null; }
 function shipGroupOf(oid){ const r=(DB.shipReqs||[]).find(r=>r.ship_group&&r.ship_group.order_ids.indexOf(oid)>=0); return r?r.ship_group:null; }
@@ -3522,7 +3551,7 @@ function shipPanel(){
         <div class="ph">${o.items[0]?o.items[0].e:"📦"}</div>
         <div style="flex:1;min-width:0"><div class="sm" style="font-weight:700;color:var(--title)">${o.items[0]?esc(o.items[0].n):esc(o.id)}${o.items.length>1?` 等 ${o.items.length} 項`:""}</div>
           <div class="tiny dim">${o.id}・${esc(o.pickup||"")}</div></div>
-        <span class="pill ${o.st===2?"pine":arr?"gold":"grey"}" style="flex:none">${o.st===2?"已到貨":arr?`到貨 ${arr}/${o.items.length}`:"已報價"}</span></label>`;}).join("")
+        <span class="pill ${o.st===2?"pine":arr?"gold":"grey"}" style="flex:none">${o.st===2?"已到貨":arr?`到貨 ${arr}/${o.items.length}`:o.bought?"已購買":"已報價"}</span></label>`;}).join("")
       :`<p class="sm dim" style="margin:6px 0">目前沒有可以申請的訂單（要「已報價」或「已到貨」）。</p>`}
     ${el.length?`<div class="tiny dim" style="margin-top:6px">已選 <b>${sel.length}</b> 筆</div>
     <div class="shipcards">
