@@ -782,6 +782,12 @@ function payways(){
 }
 function payOk(k){ return payways().some(([x])=>x===k); }
 function payFirst(){ const w=payways(); return w.length?w[0][0]:"bank"; }
+/* 電子發票：還沒串綠界（後端 integration_status=not_connected），由店家另行開立。
+   串好之後把 INVOICE_AUTO 改成 true，畫面就會換回「付款完成後開立」的文字 */
+var INVOICE_AUTO=false;
+var INV_TXT = INVOICE_AUTO
+  ? {note:"付款完成後開立電子發票", when:"付款完成後開立", empty:"付款完成、發票開立後會顯示在這裡。"}
+  : {note:"發票由店家另行開立",     when:"由店家開立",     empty:"發票由店家另行開立，開好後會顯示在這裡。"};
 /* 發票開立狀態 */
 var INV_ST = { pending:{t:"待開立",c:"grey"}, issued:{t:"已開立",c:"pine"},
                void:{t:"已作廢",c:"beni"}, allowance:{t:"已折讓",c:"gold"} };
@@ -2608,7 +2614,7 @@ function invoiceList(){
       使用手機條碼載具者可於財政部平台查詢與自動對獎，不另寄送紙本。<br>
       如需作廢或折讓，請聯繫小幫手。</p>`
     :`<div class="empty" style="padding:36px 10px"><div style="font-size:34px">🧾</div>
-      <h3>還沒有電子發票</h3><p>付款完成、發票開立後會顯示在這裡。</p></div>`);
+      <h3>還沒有電子發票</h3><p>${INV_TXT.empty}</p></div>`);
 }
 /* 登出只在 LINE 以外的瀏覽器有意義：LINE 裡的身分就是這支手機上的 LINE 帳號 */
 /* LINE 大頭貼與是否已加好友：拿不到就算了，不影響其他功能 */
@@ -3453,7 +3459,7 @@ function orderCard(o){
         <div class="zoomable" style="width:38px;height:38px;font-size:17px;border-radius:9px;background:var(--surface-2);display:grid;place-items:center;flex:none"
           onclick="lightbox('emoji','${jsq(i.e)}','${jsq(i.n)}')">${i.e}</div>
         <div style="flex:1;min-width:0"><div class="sm">${esc(i.n)}</div>
-          <div class="tiny dim">${i.size?`尺寸 ${esc(i.size)}　`:""}× ${i.q}　税込 ¥${nf(i.jpy)}　
+          <div class="tiny dim">${i.size?`尺寸 ${esc(i.size)}　`:""}× ${i.q}　${i.jpy?`税込 ¥${nf(i.jpy)}　`:""}
             <span style="color:${i.ist==="已到貨"?"var(--pine)":"var(--ink-3)"};font-weight:700">${i.ist}</span></div></div>
         <div class="sm" style="font-weight:700">NT$${nf(i.p*i.q)}</div></div>`).join("")}
       <div class="sumrow" style="padding-top:8px;border-top:1px dashed var(--line);margin-top:6px">
@@ -3760,7 +3766,7 @@ function vStmt(){
                NT$${nf(t.total)}・${esc(t.vaccDue)}內完成</div>`
              :`<div class="alert pine" style="margin-top:10px">
                支援信用卡、銀行轉帳<br>
-               付款完成後開立電子發票</div>`}
+               ${INV_TXT.note}</div>`}
            <button class="btn primary block" style="margin-top:10px" onclick="S._sid='${t.id}';payStmt('${t.id}')">
              ${t.vacc?"改用其他方式付款":"前往付款 NT$"+nf(t.total)}</button>`}
     </div>`).join("")}
@@ -3794,7 +3800,7 @@ function payStmtView(sid){
     <div class="h2" style="margin:18px 0 8px">發票</div>
     <div class="sumbox">
       <div class="sumrow"><span>開立方式</span><span>${esc(invText())}</span></div>
-      <div class="sumrow"><span>開立時機</span><span>付款完成後開立</span></div></div>
+      <div class="sumrow"><span>開立時機</span><span>${INV_TXT.when}</span></div></div>
     <button class="link" style="margin-top:8px" onclick="closeSheet();go('cart')">要改發票設定，到購物車調整</button>
 
     <div id="payzone"></div>`,
