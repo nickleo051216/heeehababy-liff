@@ -98,6 +98,11 @@ const ORDERS = [
   await page.evaluate(() => { S.open.add('O-4'); S.open.add('O-4-tl'); render(); }); await page.waitForTimeout(200);
   r.delivered_readonly = await page.evaluate(() => { const c = [...document.querySelectorAll('details.order')].find(d => d.querySelector('.oid').textContent.trim() === 'O-4');
     return c.querySelector('.tl').dataset.step + '|' + ![...c.querySelectorAll('button')].some(b => /收到|送達/.test(b.textContent)); });
+  // 合併 #33 後：已報價但後台已收款的訂單，時間軸寫「已付款」且沒有結帳按鈕；宅配的已出貨說明不叫客人取貨
+  r.paid_quoted_note = await page.evaluate(() => { const o = M.order({ order_id: 'O-PQ', status: '已報價', payment_status: '已核對', created_at: new Date().toISOString(), total_twd: 600, items: [] });
+    const h = progress5(o); return h.includes('已付款') && !h.includes('可以先付款') && !h.includes('現在就結帳') && !h.includes('去付款'); });
+  r.home_shipped_note = await page.evaluate(() => { const o = M.order({ order_id: 'O-HS', status: '已出貨', payment_status: '已核對', created_at: new Date().toISOString(), total_twd: 600, pickup: '宅配到府', items: [] });
+    const h = progress5(o); return h.includes('宅配會直接送到府上') && !h.includes('請留意取貨通知'); });
   r.pageerrors = errs;
   console.log(JSON.stringify(r, null, 1));
   await b.close();
