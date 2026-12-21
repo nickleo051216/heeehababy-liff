@@ -165,6 +165,10 @@ details.order>summary::-webkit-details-marker{display:none}
 .alert{border-radius:11px;padding:11px 12px;font-size:12.5px;line-height:1.6;margin-top:10px}
 .alert.beni{background:var(--beni-soft);color:#7C0E2C}.alert.gold{background:var(--gold-soft);color:#7A4F08}
 .alert.pine{background:var(--pine-soft);color:var(--pine-deep)}
+.logibrands{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.logibrand{display:flex;align-items:center;gap:10px;padding:13px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);font-weight:700;font-size:14px;text-align:left}
+.logibrand .lg{display:inline-grid;place-items:center;min-width:42px;height:30px;padding:0 6px;border-radius:8px;color:#fff;font-size:11.5px;font-weight:900}
+.pickbox{background:var(--gold-soft);border:1.5px solid var(--gold);border-radius:12px;padding:10px 12px;margin-top:6px;color:#6B4406}
 .drop{border:1.5px dashed var(--line);border-radius:13px;padding:20px 16px;text-align:center;background:var(--surface);color:var(--ink-2)}
 .drop b{display:block;font-size:14px;color:var(--ink);margin-bottom:3px}
 .code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em}
@@ -950,6 +954,8 @@ var API={
   cartAddImage : (b,op)=>P_("/cart/add-image",b,"上傳照片",op),
   cartConfirm  : (ids)=>P_("/cart/confirm",{cart_ids:ids},"確認品項"),
   cartUpdate   : (b)=>P_("/cart/update",b,"修改品項"),
+  /* 第 4 輪 綠界電子地圖（欄位待後端 BUYER_API_CONTRACT 定案，見 LOGI） */
+  cvsMap       : (b)=>P_("/logistics/cvs-map",b,"開啟門市地圖"),
   cartSetQty   : (cid,qty)=>P_("/cart/set-qty",{cart_id:cid,qty},"修改數量"),
   cartRemove   : (cid)=>P_("/cart/remove",{cart_id:cid},"移除品項"),
   shout        : (sendId,qty,size)=>P_("/broadcast/shout",size?{send_id:sendId,qty,size}:{send_id:sendId,qty},"喊單","shout:"+sendId),
@@ -996,6 +1002,11 @@ var API={
 /* ---- 合約資料 → 畫面資料 ---- */
 const ICON={broadcast:"📣",image:"🖼️",text:"✏️",wish:"⭐",reorder:"🔁"};
 /* 貨態步驟（TRACK_STEP 的索引）：後端有給就用；否則依訂單狀態推（已出貨＝配送中、已送達＝已送達），不再寫死 4 */
+/* 超商物流狀態（綠界回寫）：shipped 已寄出 → arrived_store 已到門市 → picked_up 已取件；returned 退回 */
+var LSTAT={shipped:"shipped",in_transit:"shipped",arrived_store:"arrived",arrived:"arrived",picked_up:"picked",returned:"returned",
+  "已出貨":"shipped","已到店":"arrived","已到門市":"arrived","已取件":"picked","已退回":"returned"};
+/* 後端 #77：shipments[].carrier 是物流名稱（例如「7-ELEVEN 交貨便」），品牌在 order.logistics.brand */
+function logiBrandCode(o){ const b=o&&o.logistics&&o.logistics.brand; if(!b) return null; return CARRIER_CODE[b]||CARRIER_CODE[String(b).toUpperCase()]||null; }
 function shipStep(sh,st){
   if(typeof sh.step==="number") return sh.step;
   const m={shipped:3,in_transit:3,delivering:3,arrived:4,arrived_store:4,delivered:4,picked_up:5,completed:5,"已出貨":3,"配送中":3,"已到店":4,"已送達":4,"已取貨":5};
@@ -1004,8 +1015,13 @@ function shipStep(sh,st){
 }
 /* 宅配不顯示「到店取件」提醒 */
 function isHomeShip(o,sp){ return (sp&&sp.carrier==="tcat")||/宅配/.test(o&&o.pickup||""); }
-function carrierLabel(sp){ return sp.carrier&&CARRIER[sp.carrier]?CARRIER[sp.carrier].n:(sp.carrierName||"物流待更新"); }
-const CARRIER_CODE={tcat:"tcat","黑貓":"tcat","7-11":"cvs711",cvs711:"cvs711","全家":"cvsfami",cvsfami:"cvsfami"};
+function carrierLabel(sp){ return sp.carrierName||(sp.carrier&&CARRIER[sp.carrier]?CARRIER[sp.carrier].n:"物流待更新"); }
+const CARRIER_CODE={tcat:"tcat","黑貓":"tcat","7-11":"cvs711",cvs711:"cvs711","全家":"cvsfami",cvsfami:"cvsfami",
+  "萊爾富":"cvshilife",cvshilife:"cvshilife",
+  /* 綠界 LogisticsSubType */
+  "7-ELEVEN":"cvs711","7-Eleven":"cvs711","711":"cvs711",FAMILY:"cvsfami","FamilyMart":"cvsfami","Hi-Life":"cvshilife",
+  UNIMART:"cvs711",UNIMARTC2C:"cvs711",FAMI:"cvsfami",FAMIC2C:"cvsfami",HILIFE:"cvshilife",HILIFEC2C:"cvshilife"};
+/* OK 超商的 C2C 店到店已於 2026-07-01 停止服務（綠界貨態代碼表），不再列入品牌、代碼與查件連結 */
 function fmtTs(iso){ if(!iso) return ""; const d=new Date(iso);
   return `${d.getMonth()+1}/${String(d.getDate()).padStart(2,"0")} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`; }
 function fmtDate(iso){ if(!iso) return ""; const d=new Date(iso); return `${d.getMonth()+1}/${String(d.getDate()).padStart(2,"0")}`; }
@@ -1047,8 +1063,10 @@ var M={
       items:(o.items||[]).map(i=>({id:i.item_id||null,n:i.name,img:i.image_url||null,q:i.qty,p:i.unit_price_twd||0,jpy:i.jpy_taxed||0,e:ICON[i.source]||"🛍️",ist:i.item_status,src:i.source,size:i.size||null})),
       total:o.total_twd,ship:o.ship_fee_twd||0,pickup:o.pickup||"",pickupAddr:o.pickup_addr||"",recipient:o.recipient_name||"",inv:o.invoice||"",note:o.note||"",log,
       splits:(o.shipments||[]).length?o.shipments.map((sh,i,a)=>({no:a.length>1?`子單 ${i+1}／${a.length}`:"單批出貨",items:"全部品項",
-        carrier:CARRIER_CODE[sh.carrier]||null,carrierName:sh.carrier&&!CARRIER_CODE[sh.carrier]?String(sh.carrier):"",
-        no2:sh.tracking_no,eta:sh.eta||"",step:shipStep(sh,st),trace:[]})):null}; },
+        carrier:CARRIER_CODE[sh.carrier]||logiBrandCode(o)||null,carrierName:sh.carrier&&!CARRIER_CODE[sh.carrier]?String(sh.carrier):"",
+        no2:sh.tracking_no,eta:sh.eta||"",step:shipStep(sh,st),trace:[],
+        lstat:LSTAT[sh.status]||null,store:sh.store_name||"",deadline:sh.pickup_deadline?fmtDate(sh.pickup_deadline):"",
+        arrivedAt:sh.arrived_at?fmtTs(sh.arrived_at):"",pickedAt:sh.picked_up_at?fmtTs(sh.picked_up_at):"",trackUrl:sh.tracking_url||""})):null}; },
   stmt:(t)=>({id:t.statement_id,orders:t.order_ids||[],total:t.total_amount,pay:t.payment_status,last5:t.last_five_matched,
     proof:!!t.has_transfer_proof,reportedAt:t.transfer_reported_at?fmtTs(t.transfer_reported_at):"",
     at:fmtTs(t.created_at),paidAt:fmtTs(t.paid_at),payway:t.payway,
@@ -1062,8 +1080,8 @@ var M={
 };
 
 /* 以隱藏表單 POST 導向綠界（綠界要求 form POST，不能用網址導轉） */
-function postForm(action,fields){
-  const f=document.createElement("form"); f.method="POST"; f.action=action;
+function postForm(action,fields,method){
+  const f=document.createElement("form"); f.method=(method||"POST").toUpperCase()==="GET"?"GET":"POST"; f.action=action;
   Object.entries(fields||{}).forEach(([k,v])=>{ const i=document.createElement("input"); i.type="hidden"; i.name=k; i.value=v; f.appendChild(i); });
   document.body.appendChild(f); f.submit();
 }
@@ -1361,11 +1379,12 @@ function can(feature){
 }
 
 async function initLiff(){
-  if(CFG.mock){ AUTH.ready=true; ENV.ready=true; ENV.inClient=true; routeDeepLink(); return true; }
+  if(CFG.mock){ AUTH.ready=true; ENV.ready=true; ENV.inClient=true; SHOP.logistics=true; routeDeepLink(); return true; }
   if(!hasLiff()){ toast("無法載入 LINE SDK，請確認網路後重新開啟",3200); return false; }
   try{
     await liff.init({liffId:CFG.liffId});
     ENV.sdk=true;
+    LOGI.ret=LOGI.result();                         // 綠界地圖回來的結果：要在清掉網址參數之前先讀
     ENV.inClient=liff.isInClient();
     ENV.os=liff.getOS(); ENV.ver=liff.getVersion(); ENV.lang=liff.getLanguage();
     if(!liff.isLoggedIn()){
@@ -1391,7 +1410,7 @@ async function initLiff(){
 /* LINE 登入完成後，網址會帶回一次性的授權碼等參數（code、state…）。
    授權碼已經被 LIFF 用掉、也只能用一次，但留在網址列上不好看，客人分享或截圖時也會一起帶出去，
    所以登入完成後就拿掉，只保留 ?path= 這類自己的參數。 */
-var LOGIN_PARAMS=["code","state","friendship_status_changed","liffClientId","liffRedirectUri","liff.state","error","error_description"];
+var LOGIN_PARAMS=["code","state","friendship_status_changed","liffClientId","liffRedirectUri","liff.state","error","error_description","cvs","cvs_msg"];
 function cleanHref(){
   try{
     const u=new URL(location.href);
@@ -1526,6 +1545,7 @@ async function boot(){
   const nav=$(".tabs"); if(nav) nav.style.display="";   // 從維護或載入失敗畫面恢復
   render();
   SYNC.ready=true; SYNC.at=Date.now();
+  logiResume();                                   // 從綠界電子地圖回來：還原剛剛的畫面（/me 已經在上面重抓過）
   if(!(S.tab==="wish"&&S.wishView==="wall")) preloadBoard();   // 首頁許願牆入口要顯示則數
 }
 /* /home/summary 套進畫面用的設定（開機、回到前景、付款前都走這裡） */
@@ -1536,6 +1556,8 @@ function applyHome(home){
   if(home.shop.ship_fee) Object.assign(FX,home.shop.ship_fee);   // 運費以後台設定為準
   if(home.shop.ship_free) Object.assign(SHIP_FREE,home.shop.ship_free);
   SHOP.showTrip = typeof home.shop.show_trip_card==="boolean" ? home.shop.show_trip_card : null;
+  SHOP.logistics = home.shop.logistics_enabled===true;
+  SHOP.logiBrands = Array.isArray(home.shop.logistics_brands)?home.shop.logistics_brands.map(String):null;   // 沒給＝四家都開   // 綠界物流（電子地圖選門市）；false／沒給＝維持手動輸入門市
   SHOP.autoQuote = home.shop.auto_quote!==false;     // 後台關掉自動報價時，一律照舊「待小幫手確認」
   if(Array.isArray(home.price_table)) PRICE_TABLE=home.price_table.map(r=>[r.jpy_taxed_max,r.twd]);
   Object.assign(SHOP,{name:home.shop.name,bankName:home.shop.bank_name,bankCode:home.shop.bank_code,
@@ -1606,7 +1628,9 @@ var OS  = ["待確認","已報價","已到貨","已出貨","已送達"];
 var STEP5 = ["待確認","已購買","已到貨","已出貨","已送達"];
 var EXC_ST = ["缺貨","已取消"];
 function step5(o){ if(o.st>=2) return o.st; return o.st===1&&o.bought?1:0; }
-function stLabel(o){ return o.unk||(o.st===1&&o.bought?"已購買":OS[o.st]); }
+function stLabel(o){
+  if(!o.unk&&typeof cvsFlow==="function"&&cvsFlow(o)){ const l=lship(o).lstat; if(l==="picked"||o.st>=4) return "已取件"; if(l==="arrived") return "已到門市"; if(l==="returned") return "已退回"; }
+  return o.unk||(o.st===1&&o.bought?"已購買":OS[o.st]); }
 var OUT="缺貨";
 var PAY = { wait:"待付款", ok:"已核對", chk:"待官方確認" };
 
@@ -1672,6 +1696,7 @@ function storesOf(city,d){
 var CARRIER = {
   cvs711:{n:"7-11 交貨便",  url:"https://eservice.7-11.com.tw/e-tracking/search.aspx"},
   cvsfami:{n:"全家 好賣+",  url:"https://www.famiport.com.tw/Web_Famiport/page/process.aspx"},
+  cvshilife:{n:"萊爾富",    url:"https://www.hilife.com.tw/serviceInfo_search.aspx"},
   tcat  :{n:"黑貓宅急便",   url:"https://www.t-cat.com.tw/inquire/trace.aspx"}
 };
 var TRACK_STEP = ["賣家已出貨","國際運送中","抵達台灣・清關","配送中","可取貨／已送達","已完成"];
@@ -1720,6 +1745,18 @@ DB={
    progress_note:"心齋橋店缺貨，下週補貨再幫大家看",progress_at:new Date(Date.now()-5*36e5).toISOString()},
   {wish_id:"W-080",item_name:"西松屋 有機棉 短袖包屁衣 80cm",picture:null,votes:2,wants:3,voted:false,mine:false,quote_twd:null,broadcast:null}],
  orders:[
+  {id:"ORD-20260915-031",trip:"0913 大阪團",date:"09/15",st:3,pay:"已核對",split_shipped:false,stmt:"STMT-20260916-0040",shipGroup:null,parent:null,
+   items:[{id:"I-3101",n:"麵包超人 學習筷 右手",q:1,jpy:1089,p:420,e:"🥢",ist:"已到貨"},{id:"I-3102",n:"純棉紗布手帕 5入",q:1,jpy:880,p:340,e:"🧣",ist:"已到貨"}],
+   total:830,ship:70,pickup:"7-11 富翊門市",pickupAddr:"新北市板橋區文化路一段 266 號",
+   inv:"手機載具 /AB12+3C",note:"",log:{0:"09/15 20:11",1:"09/15 22:40",b:"09/16 14:02",2:"09/19 10:30",3:"09/20 16:05"},
+   splits:[{no:"單批出貨",items:"全部品項",carrier:"cvs711",no2:"F8820045123",eta:"",step:4,trace:[],
+     lstat:"arrived",store:"7-11 富翊門市",deadline:MOCK_DAY(-6).slice(5).replace("-","/"),arrivedAt:"09/21 09:42",pickedAt:"",trackUrl:""}]},
+  {id:"ORD-20260910-026",trip:"0913 大阪團",date:"09/10",st:4,pay:"已核對",split_shipped:false,stmt:"STMT-20260916-0040",shipGroup:null,parent:null,
+   items:[{id:"I-2601",n:"貝親 母乳實感 奶嘴頭 M 兩入",q:1,jpy:1430,p:520,e:"🍼",ist:"已到貨"}],
+   total:590,ship:70,pickup:"全家 板橋府中店",pickupAddr:"新北市板橋區府中路 29 號",
+   inv:"手機載具 /AB12+3C",note:"",log:{0:"09/10 13:20",1:"09/10 18:02",b:"09/13 11:11",2:"09/17 09:30",3:"09/18 15:40",4:"09/20 19:05"},
+   splits:[{no:"單批出貨",items:"全部品項",carrier:"cvsfami",no2:"21880099456",eta:"",step:5,trace:[],
+     lstat:"picked",store:"全家 板橋府中店",deadline:"",arrivedAt:"09/19 10:12",pickedAt:"09/20 19:05",trackUrl:""}]},
   {id:"ORD-20260901-014",trip:"0913 大阪團",date:"09/01",st:1,pay:"待付款",split_shipped:false,stmt:null,shipGroup:null,parent:null,
    items:[{id:"I-1401",n:"六重紗布浴巾 90×90 兩入",q:1,jpy:2519,p:890,e:"🧺",ist:"已到貨"},
           {id:"I-1402",n:"米菓仙貝 7個月起 6袋",q:4,jpy:429,p:180,e:"🍘",ist:"採買中"},
@@ -1761,7 +1798,7 @@ DB={
  recon:null,
  me:{
    /* 以下對應 customers 工作表 */
-   userId:"U0000000000000000000000000demo0001", memberNo:"HB-00023", name:"周",  nickname:"周周",
+   userId:"U0000000000000000000000000demo0001", memberNo:"HB-00023", name:"周",  nickname:"周周", recipient:"周小美",
    joined:"2026-04-28", status:"已綁定", lastBind:"2026-05-05 22:38",
    /* 以下為前台新增欄位（目前資料庫尚無，需新增） */
    phone:"0900-000-000",
@@ -2011,7 +2048,7 @@ function doShout(no){
 
 /* ---------- 門市選擇 ---------- */
 /* 正式模式：還沒有超商門市 API，請客人自己查好門市填進來（品牌、名稱、店號選填、地址） */
-const CVS_BRANDS=["7-11","全家","萊爾富","OK"];
+const CVS_BRANDS=["7-11","全家","萊爾富"];
 const CVS_MAP=[["7-11 門市查詢","https://emap.pcsc.com.tw/"],["全家門市查詢","https://www.family.com.tw/Marketing/zh/Map"]];
 function storeForm(){
   const b=CVS_BRANDS.indexOf(DB.me.pickupBrand)>=0?DB.me.pickupBrand:"7-11";
@@ -2021,7 +2058,7 @@ function storeForm(){
     <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px">${CVS_MAP.map(([t,u])=>
       `<a class="btn quiet sm" href="${u}" target="_blank" rel="noopener">${t} ↗</a>`).join("")}</div>
     <div class="field"><label>超商</label>
-      <div class="seg" id="sbrand" style="grid-template-columns:repeat(4,1fr)">${CVS_BRANDS.map(x=>
+      <div class="seg" id="sbrand" style="grid-template-columns:repeat(3,1fr)">${CVS_BRANDS.map(x=>
         `<button type="button" data-v="${x}" class="${x===b?"on":""}" onclick="pickBrand(this)">${x}</button>`).join("")}</div></div>
     <div class="field"><label>門市名稱</label><input id="sn" maxlength="40" value="${esc(DB.me.pickupName||"")}" placeholder="例：板橋文化門市"></div>
     <div class="field"><label>店號（選填）</label><input id="sid" maxlength="10" inputmode="numeric" value="${esc(DB.me.pickupId||"")}" placeholder="例：148326"></div>
@@ -2041,7 +2078,8 @@ async function saveStoreForm(btn){
     }catch(_){ /* call() 已提示 */ }
   });
 }
-function pickStore(){
+function pickStore(ctx){
+  if(LOGI.on()) return mapBrandSheet(ctx||logiCtxGuess());
   if(!CFG.mock) return storeForm();
   openSheet("選擇取貨門市",`
     <div class="search"><span class="dim">🔍</span>
@@ -2053,9 +2091,10 @@ function storePane(){
   if(S.pkQ.trim()) return searchPane(S.pkQ.trim());
   const dists=TW[S.pkCity].split(",").map(d=>districtName(S.pkCity,d));
   if(dists.indexOf(S.pkDist)<0) S.pkDist=dists[0];
-  const recent=DB.me.recent.length?`
+  const rec=pkFilter(DB.me.recent,true);
+  const recent=rec.length?`
     <div class="tiny dim" style="margin:2px 0 6px">常用門市</div>
-    <div class="list" style="margin-bottom:14px">${DB.me.recent.map(storeRow).join("")}</div>`:"";
+    <div class="list" style="margin-bottom:14px">${rec.map(storeRow).join("")}</div>`:"";
   return `${recent}
     <div class="tiny dim" style="margin-bottom:6px">縣市</div>
     <div class="chips inner" style="margin-bottom:10px">
@@ -2063,9 +2102,14 @@ function storePane(){
     <div class="tiny dim" style="margin-bottom:6px">鄉鎮市區</div>
     <div class="chips inner" style="margin-bottom:12px">
       ${dists.map(d=>`<button class="chip ${S.pkDist===d?"on":""}" onclick="pkDist('${d}')">${d}</button>`).join("")}</div>
-    <div class="list">${storesIn(S.pkCity,S.pkDist).map(storeRow).join("")}</div>
+    <div class="list">${pkFilter(storesIn(S.pkCity,S.pkDist)).map(storeRow).join("")}</div>
     <p class="tiny dim" style="margin-top:10px;line-height:1.7">
       找不到常去的門市？直接在上方搜尋門市名稱，或改用宅配到府。</p>`;
+}
+/* 示範地圖：只列選到的品牌（示範資料沒有的品牌就全部列出） */
+function pkFilter(list,strict){
+  if(!S._logiMock||!S._logiBrand) return list;
+  const f=list.filter(x=>x.b===S._logiBrand); return f.length||strict?f:list;
 }
 function storesIn(city,distFull){
   const raw=TW[city].split(",").find(d=>districtName(city,d)===distFull);
@@ -2080,7 +2124,7 @@ function allStores(kw){
   return out;
 }
 function searchPane(kw){
-  const r=allStores(kw);
+  const r=pkFilter(allStores(kw));
   return r.length?`<div class="tiny dim" style="margin-bottom:6px">找到 ${r.length} 間${r.length>=40?"（僅顯示前 40 間）":""}</div>
     <div class="list">${r.map(storeRow).join("")}</div>`
    :`<div class="empty" style="padding:36px 10px"><div style="font-size:34px">🔍</div>
@@ -2096,11 +2140,164 @@ function pkDist(d){S.pkDist=d;$("#pkpane").innerHTML=storePane();}
 function pkSearch(v){S.pkQ=v;$("#pkpane").innerHTML=storePane();}
 function setStore(s){
   const prev={pickup:DB.me.pickup,pickupAddr:DB.me.pickupAddr,pickupId:DB.me.pickupId};
-  DB.me.pickup=s.b+" "+s.n; DB.me.pickupAddr=s.a; DB.me.pickupId=s.id;
+  DB.me.pickup=s.b+" "+s.n; DB.me.pickupAddr=s.a; DB.me.pickupId=s.id; DB.me.pickupName=s.n; DB.me.pickupBrand=s.b;
   API.meUpdate({cvs_brand:s.b,cvs_store_id:s.id,cvs_store_name:s.n,cvs_addr:s.a})
     .catch(()=>{ Object.assign(DB.me,prev); render(); });
   DB.me.recent=[s,...DB.me.recent.filter(x=>x.id!==s.id)].slice(0,3);
-  S.pkQ=""; closeSheet(); render(); toast("取貨門市已更新");
+  S.pkQ=""; closeSheet(); render();
+  if(S._logiMock){ S._logiMock=false; return logiResume({status:"ok"}); }   // 示範模式：模擬「從綠界地圖回來」
+  toast("取貨門市已更新");
+}
+
+/* =========================================================================
+   第 4 輪：綠界物流電子地圖選門市
+   流程：選品牌 → 後端給地圖網址 → 整頁跳到綠界 → 客人選門市 → 綠界 POST 給後端 →
+         後端存到會員資料，再導回 return_url（帶 cvs=ok 或 cvs=fail&cvs_msg=…）→ 前台重抓 /me，還原剛剛的畫面。
+   ⚠️ API 欄位是前台先假設的，等後端 BUYER_API_CONTRACT 定案後只要改 LOGI 這一段。
+   ========================================================================= */
+var LOGI={
+  key:"logi_ctx", ttl:30*6e4,
+  brands:[["7-11","7-11","#E85B1E"],["全家","全家","#0A8A4A"],["萊爾富","萊爾富","#D7262F"]],   // OK 超商 C2C 已停止服務
+  on(){ return SHOP.logistics===true; },
+  /* 後台開放的品牌（shop.logistics_brands）：中文名稱或綠界代碼都認得 */
+  open(){ const list=SHOP.logiBrands; if(!list) return this.brands;
+    const want=new Set(list.map(b=>CARRIER_CODE[b]||CARRIER_CODE[String(b).toUpperCase()]||b));
+    const f=this.brands.filter(([v])=>want.has(CARRIER_CODE[v])||want.has(v)); return f; },
+  /* 跳走前把畫面狀態存起來：sessionStorage 為主，localStorage 備援（LINE 內重開 LIFF 時 sessionStorage 可能不見） */
+  save(st){ const v=JSON.stringify(Object.assign({at:Date.now()},st));
+    try{ sessionStorage.setItem(this.key,v); }catch(_){} try{ localStorage.setItem(this.key,v); }catch(_){} },
+  load(){ let v=null; try{ v=sessionStorage.getItem(this.key)||localStorage.getItem(this.key); }catch(_){}
+    if(!v) return null; try{ const o=JSON.parse(v); return Date.now()-o.at<this.ttl?o:null; }catch(_){ return null; } },
+  clear(){ try{ sessionStorage.removeItem(this.key); }catch(_){} try{ localStorage.removeItem(this.key); }catch(_){} },
+  /* 回來時網址上的結果：一般網址在 location.search；從 liff.line.me 回來時在 liff.state */
+  result(){
+    const read=qs=>{ const p=new URLSearchParams(qs||""); return p.get("cvs")?{status:p.get("cvs"),msg:p.get("cvs_msg")||""}:null; };
+    let r=read(location.search);
+    if(!r){ try{ if(ENV.sdk&&liff.state) r=read(String(liff.state).replace(/^[^?]*\?/,"?")); }catch(_){} }
+    return r;
+  },
+  /* 綠界地圖結束後導回的網址：LINE 內用 liff.line.me（回來還是 LIFF 環境）；外部瀏覽器用目前的網址 */
+  returnUrl(tab){
+    if(ENV.inClient&&CFG.liffId) return `https://liff.line.me/${CFG.liffId}?path=${tab}`;
+    return location.origin+location.pathname+"?path="+tab;
+  }
+};
+/* 購物車：開了綠界物流時的門市區塊 */
+function logiStoreBlock(){
+  const ne=ecpayNameErr(recipientName());
+  return `<div class="field" data-logi-store><label>取貨門市</label>
+    ${hasStore()?`<div class="ro logistore" style="padding:11px 12px;border:1px solid var(--line);border-radius:10px">
+        <b class="sm" style="color:var(--pine-deep)">✓ ${esc(DB.me.pickup)}</b>${DB.me.pickupId?` <span class="tiny dim">店號 ${esc(DB.me.pickupId)}</span>`:""}
+        <div class="tiny dim">${esc(DB.me.pickupAddr)}</div></div>
+      <button class="link" style="margin-top:6px" onclick="pickStore('checkout')">換一間門市</button>`
+    :`<button class="btn primary block" data-mapbtn onclick="pickStore('checkout')">📍 用地圖選門市</button>
+      <div class="tiny dim" style="margin-top:6px;text-align:center" data-brandlist>${LOGI.open().map(([,t])=>t).join("・")} 都可以選</div>`}
+    <div class="row" style="margin-top:10px;gap:8px;align-items:center" data-rcp>
+      <span class="tiny" style="flex:1">取件人：<b>${esc(recipientName()||"未填")}</b>${ne?`<br><span style="color:var(--beni);font-weight:700">${esc(ne)}</span>`:""}</span>
+      <button class="link" onclick="editRecipient()">${ne?"填寫姓名":"修改"}</button></div></div>`;
+}
+function logiCtxGuess(){ return $("#shipway")?"ship":S.tab==="cart"?"checkout":S.tab==="me"?"me":"checkout"; }
+/* 選品牌 */
+function mapBrandSheet(ctx){
+  S._logiSnap=logiSnapshot(ctx);                  // 先拍下目前畫面（出貨申請的備註、勾選）：品牌視窗會蓋掉原本的視窗
+  openSheet("用地圖選門市",`
+    <p class="sm" style="margin-top:0;line-height:1.8;color:var(--ink-2)">選超商後會開啟綠界的門市地圖，選好門市會自動回到這裡，<b>剛剛填的資料都會保留</b>。</p>
+    ${LOGI.open().length?"":`<div class="alert gold" style="margin-top:0">目前店家沒有開放超商門市選擇，請聯絡店家。</div>`}
+    <div class="logibrands">${LOGI.open().map(([v,t,c])=>`<button type="button" class="logibrand" data-brand="${v}" onclick="logiGo('${v}','${ctx}',this)">
+      <span class="lg" style="background:${c}">${t}</span><span>${t}</span></button>`).join("")}</div>
+    ${DB.me.pickup?`<p class="tiny dim" style="margin:12px 0 0">目前：${esc(DB.me.pickup)}${DB.me.pickupId?"　#"+esc(DB.me.pickupId):""}</p>`:""}`);
+}
+/* 跳到綠界地圖 */
+async function logiGo(brand,ctx,btn){
+  LOGI.save(Object.assign({},S._logiSnap&&S._logiSnap.ctx===ctx?S._logiSnap:logiSnapshot(ctx),{brand}));
+  if(CFG.mock){                                   // 示範模式：不跳轉，用示範門市清單模擬綠界地圖
+    S._logiMock=true; S._logiBrand=brand; S.pkQ="";
+    openSheet(`綠界電子地圖（示範）・${brand}`,`
+      <div class="alert gold" style="margin-top:0" data-logi-demo>示範模式：正式環境會整頁開啟綠界的門市地圖。</div>
+      <div class="search"><span class="dim">🔍</span><input id="pkq" placeholder="搜尋門市名稱或地址" oninput="pkSearch(this.value)"></div>
+      <div id="pkpane">${storePane()}</div>`);
+    return;
+  }
+  return busy("cvsmap",btn,async()=>{
+    try{
+      const r=await API.cvsMap({brand,return_url:LOGI.returnUrl(ctx==="ship"||ctx==="checkout"?(ctx==="ship"?"orders":"cart"):"me")});
+      /* 後端 #77：回 {action, method, fields}，用 fields 組表單整頁送到 action（綠界要求 form POST） */
+      if(r&&r.action&&r.fields) return postForm(r.action,r.fields,r.method);
+      if(r&&r.url){ location.href=r.url; return; }   // 舊格式備援
+      toast("暫時無法開啟門市地圖，請稍後再試",2600); LOGI.clear();
+    }catch(_){ LOGI.clear(); }
+  });
+}
+/* 跳走前的畫面狀態 */
+function logiSnapshot(ctx,brand){
+  const st={ctx,brand,prev:DB.me.pickup+"|"+(DB.me.pickupId||""),tab:S.tab,pick:"cvs",inv:S.inv,donate:S.donate||"",taxId:S.taxId||"",company:S.company||"",
+    note:S.note||"",oFilter:S.oFilter,open:[...(S.open||[])]};
+  if(ctx==="ship"){
+    const way=$("#shipway"), note=$("#shipnote");
+    st.ship={kind:S._shipKind||($(".splitit")?"split":"merge"),sel:[...(S.shipSel||[])],note:note?note.value:"",
+      way:"cvs",shipTo:(document.querySelector("input[name=shipto]:checked")||{}).value||null,
+      items:[...document.querySelectorAll(".splitit")].filter(x=>!x.checked).map(x=>x.value)};
+  }
+  if(ctx==="checkout"){ const n=$("#cnote"); if(n) st.note=n.value; }
+  return st;
+}
+/* 從綠界回來（或示範模式模擬回來）：還原畫面、提示結果 */
+function logiResume(force){
+  const r=force||LOGI.ret||LOGI.result(), st=LOGI.load(); LOGI.ret=null;
+  if(!r&&!st) return false;
+  LOGI.clear(); cleanLoginParams();
+  if(st){
+    Object.assign(S,{pick:st.pick||S.pick,inv:st.inv||S.inv,donate:st.donate,taxId:st.taxId,company:st.company,note:st.note,oFilter:st.oFilter||S.oFilter});
+    (st.open||[]).forEach(id=>S.open.add(id));
+  }
+  /* 回來時重新登入過（#32）網址參數會不見：門市跟跳走前不一樣，就當作選好了 */
+  const changed=st&&hasStore()&&st.prev!==DB.me.pickup+"|"+(DB.me.pickupId||"");
+  const ok=(r&&r.status==="ok"&&hasStore())||(!r&&changed);
+  if(!r&&changed) toast(`已選好門市：${DB.me.pickup}`,2800);
+  else if(r) toast(ok?`已選好門市：${DB.me.pickup}`:(r.msg||"沒有選到門市，可以再選一次"),2800);
+  else toast("沒有選到門市，剛剛填的資料都還在",2600);
+  if(st&&st.ctx==="ship"&&st.ship){
+    S.shipSel=new Set(st.ship.sel||[]); S.tab="orders"; S.oFilter="live"; render();
+    if(S.shipSel.size){ S._shipKind=st.ship.kind; shipStart(st.ship.kind); setTimeout(()=>logiRestoreShip(st.ship),60); }
+  }else if(st&&st.ctx==="checkout"){ go("cart"); }
+  else if(st&&st.ctx==="me"){ go("me"); }
+  else render();
+  return true;
+}
+function logiRestoreShip(sh){
+  const n=$("#shipnote"); if(n) n.value=sh.note||"";
+  const b=document.querySelector('#shipway')&&document.querySelector('[data-way="cvs"]'); if(b) shipWay(b);
+  if(sh.shipTo){ const r=document.querySelector(`input[name=shipto][value="${sh.shipTo}"]`); if(r) r.checked=true; }
+  (sh.items||[]).forEach(id=>{ const c=document.querySelector(`.splitit[value="${id}"]`); if(c) c.checked=false; });
+}
+/* 取件人姓名（綠界規定）：中文 2～5 字，或英文 4～10 個字母；不能有數字、空白和符號 */
+function ecpayNameErr(n){
+  n=String(n||"").trim();
+  if(!n) return "請填取件人姓名";
+  if(/^[\u4e00-\u9fff]+$/.test(n)) return n.length>=2&&n.length<=5?"":"中文姓名要 2～5 個字";
+  if(/^[A-Za-z]+$/.test(n)) return n.length>=4&&n.length<=10?"":"英文姓名要 4～10 個字母";
+  return "超商取件人只能是中文 2～5 字或英文 4～10 個字母，不能有數字、空白或符號";
+}
+/* 這次寄送要不要檢查取件人姓名：開了綠界物流、又是超商取貨 */
+function needEcpayName(type){ return LOGI.on()&&type==="cvs"; }
+function editRecipient(next,srvMsg){
+  const cur=recipientName(), err=ecpayNameErr(cur)||srvMsg||"";
+  openSheet("取件人姓名",`
+    <div class="alert gold" style="margin-top:0" id="rcpWhy"><b>超商取貨要核對證件姓名</b><br>${err?esc(err)+"。":""}請填證件上的姓名：中文 2～5 字，或英文 4～10 個字母（不能有數字、空白和符號）。</div>
+    <div class="field"><label>取件人姓名</label><input id="rcpn" maxlength="10" value="${esc(DB.me.recipient||(err?"":cur))}" placeholder="例：周小美" oninput="fieldErrs({rcpn:''})"></div>`,
+    `<button class="btn primary block" onclick="saveRecipient(this,'${next||""}')">儲存</button>`);
+  if(err) fieldErrs({rcpn:err});
+}
+async function saveRecipient(btn,next){
+  const v=$("#rcpn").value.trim(), e=ecpayNameErr(v);
+  if(e){ fieldErrs({rcpn:e}); return; }
+  await busy("rcp",btn,async()=>{
+    try{
+      await API.meUpdate({recipient_name:v});
+      DB.me.recipient=v; closeSheet(); render(); toast("取件人已更新");
+      if(next==="checkout") reviewOrder();
+    }catch(e){ if(e&&e.code==="BAD_RECIPIENT_NAME") fieldErrs({rcpn:e.message||"取件人姓名不符合超商規定"}); }
+  });
 }
 
 /* 正式模式：DB.me 先清空成新會員的樣子，避免沒設定的欄位沿用示範資料（例如「7-11 板橋文化門市」） */
@@ -2135,7 +2332,7 @@ function pickupProblem(type){
   return Object.keys(homeErrors()).length?"home":null;
 }
 function fixPickup(type,srv){
-  if(type==="cvs"){ toast(srv&&srv.msg||"還沒設定取貨門市，請先設定",2400); pickStore(); }
+  if(type==="cvs"){ toast(srv&&srv.msg||"還沒設定取貨門市，請先設定",2400); pickStore("checkout"); }
   else { if(!srv) toast("宅配需要收件人、手機和地址",2400); editAddr(true,srv); }
 }
 /* 後端 PICKUP_INCOMPLETE 的 details.missing → 收件地址表單的欄位（QA F1：不可以靜默跳回表單） */
@@ -2324,6 +2521,7 @@ async function reviewOrder(){
   const C=checkoutLines();
   if(!C.length){ toast(S.cart.some(l=>l.cancel==="requested")?"取消審核中的品項暫時不能結帳":"請先確認購物車裡的品項"); return; }
   const pp=pickupProblem(); if(pp) return fixPickup(pp);
+  if(needEcpayName(S.pick)&&ecpayNameErr(recipientName())){ toast(ecpayNameErr(recipientName()),2800); return editRecipient("checkout"); }
   if(S.inv==="carrier"&&!carrierOk(DB.me.carrier)){ toast(DB.me.carrier?"發票載具格式不正確":"請先設定發票載具，或改選捐贈／統編",2600); return editCarrier(!!DB.me.carrier); }
   if(S.inv==="tax"&&!/^\d{8}$/.test(S.taxId)){toast("統一編號需為 8 碼數字");return;}
   if(S.inv==="donate"&&S.donate&&!/^\d{3,7}$/.test(S.donate)){toast("捐贈碼是 3～7 位數字");return;}
@@ -2436,6 +2634,7 @@ async function checkoutLive(C,btn){
     else if(e&&e.code==="CANCEL_PENDING") cancelPending(e);
     else if(e&&e.code==="OCR_PENDING"){ closeSheet(); refreshCart(); go("cart"); }
     else if(e&&e.code==="CART_ALREADY_ORDERED") alreadyOrdered();
+    else if(e&&e.code==="BAD_RECIPIENT_NAME") setTimeout(()=>editRecipient("checkout",e.message),300);
     else if(handleInfoErr(e,S.pick)) closeSheet();
   }
   });
@@ -2497,11 +2696,11 @@ function tracking(oid,idx){
           <button class="link" style="margin-left:6px" onclick="copyText('${jsq(String(s.no2).replace(/-/g,""))}','追蹤號碼')">複製</button>`:"單號待更新"}</span></div>
       <div class="sumrow total"><span>${s.step>=4?"狀態":"預計"}</span><span>${esc(s.eta)}</span></div></div>
     ${!isHomeShip(o,s)&&s.step>=4&&s.step<5?`<div class="alert gold" data-pickup-remind><b>取貨提醒</b><br>
-      請於到店後 7 日內至 ${esc(o.pickup)} 取件，逾期包裹將退回。取件時出示此畫面或報手機號碼末三碼。</div>`:""}
+      ${s.deadline?`請在 <b>${esc(s.deadline)}</b> 前`:"已到門市，請盡快"}至 ${esc(s.store||o.pickup)} 取件，逾期包裹將退回。取件時出示此畫面或報手機號碼末三碼。</div>`:""}
     <div class="h2" style="margin:18px 0 10px">貨態明細</div>${rows}
     <p class="tiny dim" style="margin-top:14px;line-height:1.7">
       貨態每 4 小時同步一次。${c.url?`也可至 ${c.n} 官網以追蹤號碼查詢。`:"物流商與單號更新後，這裡會顯示查詢方式。"}</p>`,
-    c.url?`<button class="btn ghost block" onclick="window.open('${c.url}','_blank')">前往 ${c.n} 官網查詢</button>`:"");
+    c.url?`<button class="btn ghost block" onclick="window.open('${s.trackUrl||c.url}','_blank')">前往 ${c.n} 官網查詢</button>`:"");
 }
 
 /* ---------- 許願 ---------- */
@@ -2864,7 +3063,7 @@ function terms(){
     <b style="color:var(--ink)">缺貨處理</b><br>日本缺貨商品將於現場確認後通知，該品項全額退款，不影響其他品項。<br><br>
     <b style="color:var(--ink)">拆單出貨</b><br>同團部分品項延後到貨時將拆單出貨，台灣端運費僅收一次。<br><br>
     <b style="color:var(--ink)">國際運費</b><br>商品報價皆已包含國際運費。<br><br>
-    <b style="color:var(--ink)">超商取貨</b><br>包裹到店後請於 7 日內取件，逾期將退回並酌收回運費。<br><br>
+    <b style="color:var(--ink)">超商取貨</b><br>包裹到店後請在超商規定的期限內取件（到店時會通知你期限），逾期將退回並酌收回運費。<br><br>
     <b style="color:var(--ink)">瑕疵處理</b><br>請於取貨後 3 日內提供完整開箱影片。日本境內版商品無台灣代理商保固。詳見「退換貨說明」。<br><br>
     <b style="color:var(--ink)">結算與付款</b><br>${stmtDaysText()||"店家定期"}彙整成對帳單，${payDL()}，並回報帳號後五碼。<br><br>
     <b style="color:var(--ink)">價格計算</b><br>售價依價目表級距對照日本「税込価格」，超出級距者個別報價。${bulkyText()}</div>`);
@@ -2960,7 +3159,7 @@ function vHome(){
       <span class="ar">›</span></button>`:""}
     ${arrived.length?`<button class="todo" style="width:100%;text-align:left;background:var(--pine)" onclick="S.oFilter='live';go('orders')">
       <span style="font-size:19px">📦</span>
-      <span><b>有包裹可以取貨了</b><br><span class="tiny" style="opacity:.85">請於到店後 7 日內取件</span></span>
+      <span><b>有包裹可以取貨了</b><br><span class="tiny" style="opacity:.85">${(()=>{ const d=arrived.map(o=>(lship(o)||{}).deadline).filter(Boolean).sort()[0]; return d?`請在 ${esc(d)} 前取件`:"已到門市，請盡快取件"; })()}</span></span>
       <span class="ar">›</span></button>`:""}
 
     ${!tripVisible()?"":`<section class="trip" data-trip="open">
@@ -3239,7 +3438,8 @@ function vCart(){
     <div class="field"><label>取貨方式</label><div class="opts">
       <button class="opt ${S.pick==="cvs"?"on":""}" onclick="setPick('cvs')">超商取貨<br><span class="tiny dim">NT$${FX.cvs}${SHIP_FREE.cvs!=null?`・滿 ${nf(SHIP_FREE.cvs)} 免運`:""}</span></button>
       <button class="opt ${S.pick==="home"?"on":""}" onclick="setPick('home')">宅配到府<br><span class="tiny dim">NT$${FX.home}${SHIP_FREE.home!=null?`・滿 ${nf(SHIP_FREE.home)} 免運`:""}</span></button></div></div>
-    ${S.pick==="cvs"?(hasStore()?`<div class="field"><label>取貨門市</label>
+    ${S.pick==="cvs"&&LOGI.on()?logiStoreBlock()
+      :S.pick==="cvs"?(hasStore()?`<div class="field"><label>取貨門市</label>
         <div class="ro" style="padding:11px 12px;border:1px solid var(--line);border-radius:10px" onclick="pickStore()">
           <b class="sm">${esc(DB.me.pickup)}</b>${DB.me.pickupId?` <span class="tiny dim">#${esc(DB.me.pickupId)}</span>`:""}
           <div class="tiny dim">${esc(DB.me.pickupAddr)}</div></div>
@@ -3693,6 +3893,8 @@ function orderCard(o){
           :o.st===1&&o.bought?`<span class="pill buy">已購買</span>`
           :o.st===1?`<span class="pill gold">已報價</span>`
           :o.st===2?`<span class="pill arr">已到貨</span>`
+          :cvsFlow(o)&&lship(o).lstat==="arrived"&&o.st<4?`<span class="pill gold" data-tag="arrived">已到門市</span>`
+          :cvsFlow(o)&&(lship(o).lstat==="picked"||o.st>=4)?`<span class="pill pine" data-tag="picked">已取件</span>`
           :o.st===4?`<span class="pill pine">已送達</span>`:`<span class="pill gold">${OS[o.st]}</span>`;
   return `<details class="order" ${S.open.has(o.id)?"open":""} ontoggle="fold('${o.id}',this.open)">
     <summary><div class="between">
@@ -3743,12 +3945,13 @@ function orderCard(o){
         ${!pendingReq(o.id)&&canSplit(o)?`<button class="btn primary sm" onclick="S.shipSel=new Set(['${o.id}']);shipStart('split')">先拆單寄</button>`:""}
       </div>`:""}
 
+      ${cvsFlow(o)&&lship(o).lstat==="arrived"&&o.st<4?pickupBox(o,lship(o)):""}
       ${o.splits?o.splits.map((sp,i)=>`<div class="ship ${sp.step>=0?"":"warn"}">
         <div class="between"><b class="sm">${sp.no}</b>${o.splits.length>1?`<span class="pill grey">拆單</span>`:""}</div>
         <div class="tiny dim" style="margin-top:2px">${esc(sp.items)}</div>
         ${sp.step>=0?`<div class="tiny dim" data-shipline>${esc(carrierLabel(sp))}${sp.carrier||sp.carrierName?`・${sp.no2?`<span class="code">${esc(sp.no2)}</span>`:"單號待更新"}`:""}</div>`:""}
         <div class="between" style="margin-top:4px">
-          <span class="tiny" style="color:${sp.step>=4?"var(--pine)":"var(--gold)"};font-weight:700">${esc(sp.eta)}</span>
+          <span class="tiny" style="color:${sp.step>=4?"var(--pine)":"var(--gold)"};font-weight:700">${esc(sp.lstat==="arrived"?`已到門市${sp.deadline?"・"+sp.deadline+" 前取貨":""}`:sp.lstat==="picked"?"已取件":sp.lstat==="returned"?"已退回":sp.eta)}</span>
           <button class="link" onclick="tracking('${o.id}',${i})">${sp.step>=0?"查看物流 ›":"尚未出貨"}</button></div>
       </div>`).join(""):""}
 
@@ -3759,9 +3962,45 @@ function orderCard(o){
     </div></details>`;
 }
 
+/* 超商物流（第 4 輪）：有綠界回寫的出貨狀態時，已出貨後面再加「已到門市」「已取件」，取件後由系統自動變已送達 */
+var STEP_CVS = ["待確認","已購買","已到貨","已出貨","已到門市","已取件"];
+function lship(o){ const a=(o.splits||[]).filter(x=>x.lstat); return a.find(x=>x.lstat==="arrived")||a.find(x=>x.lstat==="returned")||a.find(x=>x.lstat==="picked")||a[0]||null; }
+function cvsFlow(o){ return pickType(o)==="cvs"&&!!lship(o); }
+function trackUrl(sp){ return sp.trackUrl||(CARRIER[sp.carrier]||{}).url||""; }
+/* 查件單號＋到超商查件 */
+function trackLine(sp){
+  if(!sp||!sp.no2) return `<div class="tiny dim" style="margin-top:4px">查件單號待更新</div>`;
+  const u=trackUrl(sp);
+  return `<div class="tiny" style="margin-top:5px" data-trackline>查件單號 <span class="code">${esc(sp.no2)}</span>
+    <button class="link" style="margin-left:4px" onclick="copyText('${jsq(String(sp.no2))}','查件單號')">複製</button>
+    ${u?`<a class="link" style="margin-left:6px" href="${esc(u)}" target="_blank" rel="noopener" data-trackurl>到超商查件 ↗</a>`:""}</div>`;
+}
+function pickupBox(o,sp){
+  /* 取貨期限照綠界預設：後端有給到期日才寫日期，沒給就「請盡快取貨」，前台不自己算天數 */
+  return `<div class="pickbox" data-pickbox><b>${sp.deadline?`已到門市，請在 ${esc(sp.deadline)} 前取貨`:"已到門市，請盡快取貨"}</b><br>
+    <span class="tiny">${esc(sp.store||o.pickup||"")}・取件人 ${esc(recipientName())}・請帶證件</span>${trackLine(sp)}</div>`;
+}
+function progressCvs(o){
+  const sp=lship(o);
+  const cur=sp.lstat==="picked"||o.st>=4?5:sp.lstat==="arrived"?4:step5(o);
+  const at=[o.log[0],o.log.b,o.log[2],o.log[3],sp.arrivedAt,sp.pickedAt||o.log[4]];
+  const note=i=>{
+    if(i!==cur) return "";
+    if(i===3) return `<span class="tlnote" data-shipped="1">已寄出，到門市時會通知你</span>${trackLine(sp)}`;
+    if(i===4) return `<span class="tlnote" data-arrived-note="1">${sp.deadline?`請在 ${esc(sp.deadline)} 前到 ${esc(sp.store||o.pickup||"門市")} 取貨`:`請盡快到 ${esc(sp.store||o.pickup||"門市")} 取貨`}</span>`;
+    if(i===5) return `<span class="tlnote" data-picked="1">已取件，謝謝你！</span>`;
+    return "";
+  };
+  return `<div class="tl" data-step="${cur}" data-cvsflow="1">
+    ${sp.lstat==="returned"?`<div class="alert beni" style="margin:0 0 8px" data-returned><b>包裹已退回</b><br>超過取貨期限沒有取件，包裹已退回。請從「我的 → 轉接客服」聯絡店家。</div>`:""}
+    ${STEP_CVS.map((t,i)=>`
+    <div class="tlrow ${i<cur?"done":i===cur?"now done":"later"}" data-s="${i}"><div class="tldot"></div>
+    <div><b>${t}</b>${at[i]&&i<=cur?`<span>${at[i]}</span>`:""}${note(i)}</div></div>`).join("")}</div>`;
+}
 /* 五段進度：已完成、目前用主色；還沒走到的灰色小圓點＋灰字
    已報價還沒買到的訂單，「現在就結帳」放在時間軸上；訂單卡上方的「結帳付款」只給已買到、已到貨等還沒結算的訂單，避免同一張卡有兩顆按鈕 */
 function progress5(o){
+  if(cvsFlow(o)) return progressCvs(o);
   const cur=step5(o), at=[o.log[0],o.log.b,o.log[2],o.log[3],o.log[4]];
   const quoted=o.st===1&&!o.bought&&!o.exception;
   const note=i=>{
@@ -3834,6 +4073,7 @@ function reqCard(r){
 }
 function shipStart(kind){
   const sel=[...(S.shipSel||new Set())].map(id=>DB.orders.find(o=>o.id===id)).filter(o=>o&&canMerge(o));
+  S._shipKind=kind;
   if(kind==="merge"){
     if(sel.length<2){ toast("請勾選 2 張以上要一起寄的訂單"); return; }
     if(sel.length>10){ toast("一次最多併 10 張訂單"); return; }
@@ -3880,6 +4120,9 @@ function shipWayHint(way,orig){
   const dest=way==="home"?(DB.me.addr?`宅配到府・${esc(DB.me.addr)}`:"宅配到府・還沒有設定地址")
                          :(DB.me.pickup?`超商取貨・${esc(DB.me.pickup)}`:"超商取貨・還沒有設定門市");
   if(way===orig) return "照訂單原本的寄送方式寄出";
+  if(way==="cvs"&&LOGI.on()) return `改成 <b>${dest}</b><br>
+    <button type="button" class="btn quiet sm" style="margin-top:6px" data-shipmap onclick="pickStore('ship')">📍 ${DB.me.pickup?"用地圖換一間門市":"用地圖選門市"}</button><br>
+    <span style="color:var(--beni)">換了寄送方式，運費可能不同，店家核准後會用 LINE 通知你實際金額</span>`;
   return `改成 <b>${dest}</b>（用「我的」裡的預設資料，要換請先到「我的」修改）<br>
     <span style="color:var(--beni)">換了寄送方式，運費可能不同，店家核准後會用 LINE 通知你實際金額</span>`;
 }
@@ -3899,8 +4142,14 @@ async function shipSubmitGo(kind,oid){
   /* 改寄送方式時，用的是「我的」裡的門市／宅配資料，先檢查完整 */
   if(pickup){ const pp=pickupProblem(pickup.type); if(pp){ const h=$("#shipwayhint");
     if(h) h.innerHTML=`<span style="color:var(--beni)">${pp==="cvs"?"還沒設定取貨門市":"宅配的收件人、手機或地址還沒填完整"}</span><br>
-      <button type="button" class="btn quiet sm" style="margin-top:6px" onclick="${pp==="cvs"?"pickStore()":"editAddr(true)"}">去設定</button>`;
+      <button type="button" class="btn quiet sm" style="margin-top:6px" onclick="${pp==="cvs"?"pickStore('ship')":"editAddr(true)"}">去設定</button>`;
     return; } }
+  /* 超商取貨（綠界物流）：取件人姓名要符合規定 */
+  const shipType=pickup?pickup.type:base?pickType(base):"cvs";
+  if(needEcpayName(shipType)&&ecpayNameErr(recipientName())){ const h=$("#shipwayhint");
+    if(h) h.innerHTML=`<span style="color:var(--beni)" data-rcp-err>${esc(ecpayNameErr(recipientName()))}</span><br>
+      <button type="button" class="btn quiet sm" style="margin-top:6px" onclick="editRecipient()">填寫取件人姓名</button>`;
+    return; }
   let body;
   if(kind==="merge") body={kind:"merge",order_ids:[...S.shipSel].filter(id=>DB.orders.some(o=>o.id===id&&canMerge(o))),ship_to_order_id:shipTo,note};
   else {
@@ -3919,6 +4168,9 @@ async function shipSubmitGo(kind,oid){
     if(!CFG.mock){ try{ DB.shipReqs=await API.shipList(); render(); }catch(_){} }
   }catch(e){
     /* call() 已顯示後端的 error.message；缺門市／地址時多給一顆按鈕去補 */
+    if(e&&e.code==="BAD_RECIPIENT_NAME"){ const h=$("#shipwayhint");
+      if(h) h.innerHTML=`<span style="color:var(--beni)" data-rcp-err>${esc(e.message||"取件人姓名不符合超商規定")}</span><br>
+        <button type="button" class="btn quiet sm" style="margin-top:6px" onclick="editRecipient()">填寫取件人姓名</button>`; }
     if(e&&e.code==="PICKUP_INCOMPLETE"){
       const h=$("#shipwayhint");
       if(h) h.innerHTML=`<span style="color:var(--beni)">${esc(e.message)}</span><br>
@@ -4247,7 +4499,7 @@ function vMe(){
 
     <div class="h2">收件與發票</div>
     <div class="menu" style="margin-top:0">
-      <button class="mrow" onclick="pickStore()"><span style="font-size:17px">📍</span>
+      <button class="mrow" onclick="pickStore('me')"><span style="font-size:17px">📍</span>
         <span style="min-width:0"><span style="font-weight:500">取貨門市</span><br>
           <span class="tiny dim">${DB.me.pickup?esc(DB.me.pickup)+(DB.me.pickupId?"　#"+esc(DB.me.pickupId):""):"尚未設定取貨門市"}</span></span><span class="ar">›</span></button>
       <button class="mrow" onclick="editAddr()"><span style="font-size:17px">🏠</span>
