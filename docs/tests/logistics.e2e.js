@@ -173,6 +173,7 @@ async function run(label, mut, steps) {
     ORD('O-ARR', '已出貨', { shipments: [{ carrier: 'UNIMARTC2C', tracking_no: 'F8820045123', status: 'arrived_store', store_name: '7-11 富翊門市', pickup_deadline: iso(now + 6 * 864e5), arrived_at: iso(now - 3600e3) }] }),
     ORD('O-PICK', '已送達', { pickup: '全家 板橋府中店', shipments: [{ carrier: 'FAMIC2C', tracking_no: '21880099456', status: 'picked_up', store_name: '全家 板橋府中店', arrived_at: iso(now - 2 * 864e5), picked_up_at: iso(now - 864e5) }] }),
     ORD('O-RET', '已出貨', { shipments: [{ carrier: 'HILIFEC2C', tracking_no: 'H123', status: 'returned', store_name: '萊爾富 板橋店' }] }),
+    ORD('O-NODL', '已出貨', { shipments: [{ carrier: 'UNIMARTC2C', tracking_no: 'N1', status: 'arrived_store', store_name: '7-11 板橋店', pickup_deadline: null }] }),
     ORD('O-SHIP', '已出貨', { shipments: [{ carrier: 'OKMARTC2C', tracking_no: 'K777', status: 'shipped' }] })]; }, async (page, ST, W, txt) => {
     const r = {};
     await page.evaluate(() => { S.oFilter = 'live'; go('orders'); ['O-ARR', 'O-RET', 'O-SHIP'].forEach(id => { S.open.add(id); S.open.add(id + '-tl'); }); render(); }); await W(300);
@@ -184,6 +185,14 @@ async function run(label, mut, steps) {
     r.arr_timeline = await card('O-ARR').evaluate(d => d.querySelector('[data-cvsflow]').dataset.step === '4' && d.textContent.includes('目前：已到門市'));
     r.no_got_button = !(await card('O-ARR').textContent()).includes('我已收到');
     await card('O-ARR').screenshot({ path: out + '/l6-arrived.png' });
+    // pickup_deadline 是 null：照綠界預設，寫「請盡快取貨」，前台不自己算天數
+    await page.evaluate(() => { S.open.add('O-NODL'); S.open.add('O-NODL-tl'); render(); }); await W(200);
+    const nb = ((await card('O-NODL').locator('[data-pickbox]').first().textContent()) || '').replace(/\s+/g, ' ');
+    r.no_deadline_box = nb.includes('已到門市，請盡快取貨') && !/\d+ 日內|請在 .* 前取貨/.test(nb);
+    r.no_deadline_tl = (await card('O-NODL').textContent()).includes('請盡快到 7-11 板橋店 取貨') && !(await card('O-NODL').textContent()).includes('7 日內');
+    await page.evaluate(() => tracking('O-NODL', 0)); await W(200);
+    r.no_deadline_tracking = (await txt('[data-pickup-remind]')).includes('已到門市，請盡快') && !(await txt('#sheet')).includes('7 日內');
+    await page.evaluate(() => closeSheet());
     r.ret_notice = (await card('O-RET').textContent()).includes('包裹已退回');
     r.ship_step3 = await card('O-SHIP').evaluate(d => d.querySelector('[data-cvsflow]').dataset.step === '3' && d.textContent.includes('已寄出，到門市時會通知你') && d.textContent.includes('K777'));
     r.ship_track_ok = (await card('O-SHIP').locator('[data-trackurl]').first().getAttribute('href')).includes('okmart');

@@ -2685,7 +2685,7 @@ function tracking(oid,idx){
           <button class="link" style="margin-left:6px" onclick="copyText('${jsq(String(s.no2).replace(/-/g,""))}','追蹤號碼')">複製</button>`:"單號待更新"}</span></div>
       <div class="sumrow total"><span>${s.step>=4?"狀態":"預計"}</span><span>${esc(s.eta)}</span></div></div>
     ${!isHomeShip(o,s)&&s.step>=4&&s.step<5?`<div class="alert gold" data-pickup-remind><b>取貨提醒</b><br>
-      ${s.deadline?`請在 <b>${esc(s.deadline)}</b> 前`:"請於到店後 7 日內"}至 ${esc(s.store||o.pickup)} 取件，逾期包裹將退回。取件時出示此畫面或報手機號碼末三碼。</div>`:""}
+      ${s.deadline?`請在 <b>${esc(s.deadline)}</b> 前`:"已到門市，請盡快"}至 ${esc(s.store||o.pickup)} 取件，逾期包裹將退回。取件時出示此畫面或報手機號碼末三碼。</div>`:""}
     <div class="h2" style="margin:18px 0 10px">貨態明細</div>${rows}
     <p class="tiny dim" style="margin-top:14px;line-height:1.7">
       貨態每 4 小時同步一次。${c.url?`也可至 ${c.n} 官網以追蹤號碼查詢。`:"物流商與單號更新後，這裡會顯示查詢方式。"}</p>`,
@@ -3052,7 +3052,7 @@ function terms(){
     <b style="color:var(--ink)">缺貨處理</b><br>日本缺貨商品將於現場確認後通知，該品項全額退款，不影響其他品項。<br><br>
     <b style="color:var(--ink)">拆單出貨</b><br>同團部分品項延後到貨時將拆單出貨，台灣端運費僅收一次。<br><br>
     <b style="color:var(--ink)">國際運費</b><br>商品報價皆已包含國際運費。<br><br>
-    <b style="color:var(--ink)">超商取貨</b><br>包裹到店後請於 7 日內取件，逾期將退回並酌收回運費。<br><br>
+    <b style="color:var(--ink)">超商取貨</b><br>包裹到店後請在超商規定的期限內取件（到店時會通知你期限），逾期將退回並酌收回運費。<br><br>
     <b style="color:var(--ink)">瑕疵處理</b><br>請於取貨後 3 日內提供完整開箱影片。日本境內版商品無台灣代理商保固。詳見「退換貨說明」。<br><br>
     <b style="color:var(--ink)">結算與付款</b><br>${stmtDaysText()||"店家定期"}彙整成對帳單，${payDL()}，並回報帳號後五碼。<br><br>
     <b style="color:var(--ink)">價格計算</b><br>售價依價目表級距對照日本「税込価格」，超出級距者個別報價。${bulkyText()}</div>`);
@@ -3148,7 +3148,7 @@ function vHome(){
       <span class="ar">›</span></button>`:""}
     ${arrived.length?`<button class="todo" style="width:100%;text-align:left;background:var(--pine)" onclick="S.oFilter='live';go('orders')">
       <span style="font-size:19px">📦</span>
-      <span><b>有包裹可以取貨了</b><br><span class="tiny" style="opacity:.85">${(()=>{ const d=arrived.map(o=>(lship(o)||{}).deadline).filter(Boolean).sort()[0]; return d?`請在 ${esc(d)} 前取件`:"請於到店後 7 日內取件"; })()}</span></span>
+      <span><b>有包裹可以取貨了</b><br><span class="tiny" style="opacity:.85">${(()=>{ const d=arrived.map(o=>(lship(o)||{}).deadline).filter(Boolean).sort()[0]; return d?`請在 ${esc(d)} 前取件`:"已到門市，請盡快取件"; })()}</span></span>
       <span class="ar">›</span></button>`:""}
 
     ${!tripVisible()?"":`<section class="trip" data-trip="open">
@@ -3965,7 +3965,8 @@ function trackLine(sp){
     ${u?`<a class="link" style="margin-left:6px" href="${esc(u)}" target="_blank" rel="noopener" data-trackurl>到超商查件 ↗</a>`:""}</div>`;
 }
 function pickupBox(o,sp){
-  return `<div class="pickbox" data-pickbox><b>已到門市，請在 ${esc(sp.deadline||"7 日內")}${sp.deadline?" 前":""}取貨</b><br>
+  /* 取貨期限照綠界預設：後端有給到期日才寫日期，沒給就「請盡快取貨」，前台不自己算天數 */
+  return `<div class="pickbox" data-pickbox><b>${sp.deadline?`已到門市，請在 ${esc(sp.deadline)} 前取貨`:"已到門市，請盡快取貨"}</b><br>
     <span class="tiny">${esc(sp.store||o.pickup||"")}・取件人 ${esc(recipientName())}・請帶證件</span>${trackLine(sp)}</div>`;
 }
 function progressCvs(o){
@@ -3975,7 +3976,7 @@ function progressCvs(o){
   const note=i=>{
     if(i!==cur) return "";
     if(i===3) return `<span class="tlnote" data-shipped="1">已寄出，到門市時會通知你</span>${trackLine(sp)}`;
-    if(i===4) return `<span class="tlnote" data-arrived-note="1">${sp.deadline?`請在 ${esc(sp.deadline)} 前到 ${esc(sp.store||o.pickup||"門市")} 取貨`:`請在 7 日內到 ${esc(sp.store||o.pickup||"門市")} 取貨`}</span>`;
+    if(i===4) return `<span class="tlnote" data-arrived-note="1">${sp.deadline?`請在 ${esc(sp.deadline)} 前到 ${esc(sp.store||o.pickup||"門市")} 取貨`:`請盡快到 ${esc(sp.store||o.pickup||"門市")} 取貨`}</span>`;
     if(i===5) return `<span class="tlnote" data-picked="1">已取件，謝謝你！</span>`;
     return "";
   };
