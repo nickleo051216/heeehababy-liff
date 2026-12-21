@@ -30,7 +30,10 @@ const ORDERS = [
     if (u.pathname.startsWith('/api/v1/')) { const p = u.pathname.slice(7);
       const data = { '/health': { status: 'ok' }, '/me/profile': { line_user_id: 'U1', nickname: '周', display_name: '周', status: '已綁定', created_at: iso(now) },
         '/home/summary': { shop: { name: 'H', bank_name: 'B', bank_code: '008', bank_account: '1', payment_deadline_days: 2, payways_enabled: ['bank'] }, batch: null, broadcast: [], price_table: [], todo: {} },
-        '/orders/list': ORDERS, '/statements/list': { statements: [{ statement_id: 'S-1', order_ids: ['O-1S'], total_amount: 1000, payment_status: '待付款', created_at: iso(now) }] } }[p];
+        '/orders/list': ORDERS, '/ship-requests/list': [],
+        '/inbox/list': { items: [
+          { notif_id: 'N-B', kind: 'bought', title: null, body: '你的訂單已經在日本買到', order_id: 'O-B', path: null, created_at: iso(now), read: false },
+          { notif_id: 'N-A', kind: 'arrived', body: '商品已經到台灣', order_id: 'O-2', created_at: iso(now), read: false }], next_before: null }, '/statements/list': { statements: [{ statement_id: 'S-1', order_ids: ['O-1S'], total_amount: 1000, payment_status: '待付款', created_at: iso(now) }] } }[p];
       return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: data !== undefined ? data : (p.endsWith('list') ? [] : null) }) }); }
     const fp = u.pathname === '/' ? '/index.html' : decodeURIComponent(u.pathname), f = root + fp;
     if (!fs.existsSync(f)) return r.fulfill({ status: 404, body: '' });
@@ -73,6 +76,22 @@ const ORDERS = [
     await page.evaluate(id => { const c = [...document.querySelectorAll('details.order')].find(d => d.querySelector('.oid').textContent.trim() === id); c.querySelector('.tl').scrollIntoView({ block: 'center' }); }, id);
     await page.waitForTimeout(200); await page.screenshot({ path: `${out}/s-${id}.png` });
   }
+  // 已購買：可以併單、不能拆單
+  r.bought_merge_ok_split_no = await page.evaluate(() => { const o = DB.orders.find(x => x.id === 'O-B'); return canMerge(o) + '|' + canSplit(o); });
+  r.bought_alert = await page.evaluate(() => { const c = [...document.querySelectorAll('details.order')].find(d => d.querySelector('.oid').textContent.trim() === 'O-B');
+    return c.textContent.includes('商品回台後才能拆單先寄'); });
+  await page.evaluate(() => { S.shipSel = new Set(['O-B']); render(); }); await page.waitForTimeout(200);
+  r.split_card_hint = await page.evaluate(() => { const h = document.querySelector('[data-split-hint]'); return h ? h.textContent + '|' + h.closest('button').getAttribute('aria-disabled') : 'none'; });
+  await page.evaluate(() => shipStart('split')); await page.waitForTimeout(200);
+  r.split_blocked_toast = await page.textContent('#toast');
+  r.split_sheet_not_opened = await page.evaluate(() => !document.querySelector('#sheet.show'));
+  await page.evaluate(() => { S.shipSel = new Set(); render(); });
+  // 站內通知：bought、arrived 的標題與連結
+  await page.evaluate(() => openInbox()); await page.waitForTimeout(800);
+  r.inbox_titles = await page.$$eval('.inrow b', a => a.map(x => x.textContent).join('|'));
+  r.inbox_clickable = await page.$$eval('.inrow .tiny', a => a.every(x => x.textContent.includes('點一下查看')));
+  await page.click('.inrow[data-nid="N-B"]'); await page.waitForTimeout(300);
+  r.inbox_to_order = await page.evaluate(() => S.tab === 'orders' && S.oFilter === 'live' && S.open.has('O-B'));
   // 「已完成」分頁有已送達、缺貨，沒有已購買
   await page.evaluate(() => setOF('done')); await page.waitForTimeout(200);
   r.done_ids = await page.$$eval('#view details.order .oid', a => a.map(x => x.textContent.trim()).join(','));

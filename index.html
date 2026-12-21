@@ -3491,7 +3491,8 @@ function orderCard(o){
         <span style="flex:1">${pendingReq(o.id)?`<b>寄送申請審核中</b><br>${esc(pendingReq(o.id).kind_zh)}申請已送出，店家確認後會通知`
           : arr.length&&pen.length
           ? `<b>${arr.length} 項已到貨、${pen.length} 項還在採買</b><br>${o.st===1?"可以申請到貨先拆單寄出":"整理中，出貨後會通知"}`
-          : arr.length ? `<b>全部品項已到貨</b><br>整理中，出貨後會通知` : `<b>日本採買中</b><br>到貨後可申請先拆單寄出`}</span>
+          : arr.length ? `<b>全部品項已到貨</b><br>整理中，出貨後會通知`
+          : o.bought ? `<b>小幫手已在日本買到</b><br>商品回台後才能拆單先寄` : `<b>日本採買中</b><br>到貨後可申請先拆單寄出`}</span>
         ${!pendingReq(o.id)&&canSplit(o)?`<button class="btn primary sm" onclick="S.shipSel=new Set(['${o.id}']);shipStart('split')">先拆單寄</button>`:""}
       </div>`:""}
 
@@ -3532,7 +3533,7 @@ function progress5(o){
 function pendingReq(oid){ return (DB.shipReqs||[]).find(r=>r.status==="pending"&&r.order_ids.indexOf(oid)>=0)||null; }
 function shipGroupOf(oid){ const r=(DB.shipReqs||[]).find(r=>r.ship_group&&r.ship_group.order_ids.indexOf(oid)>=0); return r?r.ship_group:null; }
 function canMerge(o){ return !o.exception&&(o.st===1||o.st===2)&&!o.shipGroup&&!pendingReq(o.id); }
-function canSplit(o){ if(!canMerge(o)||o.st!==1) return false;
+function canSplit(o){ if(!canMerge(o)||o.st!==1||o.bought) return false;
   const arr=o.items.filter(i=>i.ist==="已到貨").length; return arr>0&&arr<o.items.length; }
 function pickType(o){ return /宅配/.test(o.pickup||"")?"home":"cvs"; }
 function shipToggle(oid,on){ if(!S.shipSel) S.shipSel=new Set(); on?S.shipSel.add(oid):S.shipSel.delete(oid); render(); }
@@ -3542,6 +3543,7 @@ function shipPanel(){
   if(!el.length&&!reqs.length) return "";
   const sel=[...(S.shipSel||new Set())].filter(id=>el.some(o=>o.id===id));
   const one=sel.length===1&&canSplit(DB.orders.find(o=>o.id===sel[0]));
+  const selBought=sel.length===1&&!!(DB.orders.find(o=>o.id===sel[0])||{}).bought;
   return `<section class="shippanel" id="shippanel">
     <div class="shiphead">${mascot("goose","🪿",46)}<h3>我想怎麼寄？</h3></div>
     <p class="tiny dim" style="margin:0 0 6px;line-height:1.7">勾選訂單 → 選「併單」或「到貨先拆單寄」→ 店家確認運費後通知你。</p>
@@ -3557,7 +3559,7 @@ function shipPanel(){
       <button class="shipcard merge" aria-disabled="${sel.length<2}" onclick="shipStart('merge')">
         <span style="font-size:20px">⇄</span><b>商品併單</b><span class="tiny dim">勾選的訂單到貨後一起寄，運費只收一次</span><span class="go">選擇併單 →</span></button>
       <button class="shipcard split" aria-disabled="${!one}" onclick="shipStart('split')">
-        <span style="font-size:20px">▢</span><b>到貨先拆單寄出</b><span class="tiny dim">先寄已到貨的商品，其餘繼續等</span><span class="go">選擇拆單 →</span></button>
+        <span style="font-size:20px">▢</span><b>到貨先拆單寄出</b><span class="tiny dim" data-split-hint>${selBought?"商品回台後才能拆單先寄":"先寄已到貨的商品，其餘繼續等"}</span><span class="go">選擇拆單 →</span></button>
     </div>
     <div class="shipnote">拆單額外運費：超商 NT$${nf(FX.cvs)}・宅配 NT$${nf(FX.home)}<br>實際運費由店家確認；併單第一張保留運費，其他待付款的訂單運費歸 0。</div>`:""}
     ${reqs.length?`<div class="h2" style="margin:16px 0 2px">我的寄送申請</div>${reqs.slice(0,S.showAllReq?50:3).map(reqCard).join("")}
@@ -3598,6 +3600,7 @@ function shipStart(kind){
       `<button class="btn primary block" onclick="shipSubmit('merge',null,this)">送出併單申請</button>`);
     return;
   }
+  if(sel.length===1&&sel[0].bought){ toast("商品回台後才能拆單先寄",2400); return; }
   if(sel.length!==1||!canSplit(sel[0])){ toast("請只勾選 1 張「部分商品已到貨」的訂單"); return; }
   const o=sel[0], arr=o.items.filter(i=>i.ist==="已到貨"), pen=o.items.filter(i=>i.ist!=="已到貨");
   openSheet("到貨先拆單寄出",`
@@ -3686,6 +3689,9 @@ async function shipCancel(id){
 /* ---------- 站內通知中心（合約 34～36） ---------- */
 var NOTIF_ICON={wish_auto:"🎯",bought:"🛍️",quoted:"💬",out_of_stock:"😢",transfer_verified:"💰",payment_received:"💰",statement:"🧾",
   payment_reminder:"⏰",ship_request:"📦",shipped:"🚚",arrived:"📬",wish_broadcast:"📣"};
+/* 後端 #71 的新通知：沒帶標題、連結時前台補上（連到那張訂單） */
+var NOTIF_TITLE={bought:"已經在日本買到囉",arrived:"商品已經到台灣囉",shipped:"包裹寄出了"};
+function notifPath(x){ return x.path||(NOTIF_TITLE[x.kind]&&x.order_id?"orders":null); }
 async function openInbox(){
   openSheet("通知",`<div id="inboxBody"><div class="sm dim" style="padding:20px 0;text-align:center">載入中…</div></div>`,
     `<button class="btn quiet block" onclick="inboxReadAll()">全部標為已讀</button>`);
@@ -3706,9 +3712,9 @@ function paintInbox(){
   el.innerHTML=`<p class="tiny dim" style="margin:0 0 4px">${INBOX.unread?`${INBOX.unread} 則未讀`:"都看過了"}</p>`+INBOX.items.map(x=>`
     <button class="inrow ${x.read?"read":""}" data-nid="${esc(x.notif_id)}" onclick="inboxGo('${jsq(x.notif_id)}')">
       <span class="nico" aria-hidden="true">${NOTIF_ICON[x.kind]||"🔔"}${x.read?"":`<span class="dot"></span>`}</span>
-      <span style="flex:1;min-width:0"><b>${esc(x.title||"通知")}</b>
+      <span style="flex:1;min-width:0"><b>${esc(x.title||NOTIF_TITLE[x.kind]||"通知")}</b>
         <span class="sm" style="display:block;color:var(--ink-2);line-height:1.6;margin-top:2px;white-space:pre-line">${esc(x.body||x.text||"")}</span>
-        <span class="tiny dim">${fmtTs(x.created_at)}${x.path?"・點一下查看":""}</span></span></button>`).join("")
+        <span class="tiny dim">${fmtTs(x.created_at)}${notifPath(x)?"・點一下查看":""}</span></span></button>`).join("")
     +(INBOX.next?`<button class="btn quiet block" style="margin-top:10px" onclick="inboxMore()">載入更早的通知</button>`:"");
 }
 function inboxGo(id){
@@ -3717,13 +3723,14 @@ function inboxGo(id){
     x.read=true; INBOX.unread=Math.max(0,(INBOX.unread||0)-1); syncBadge();
     API.inboxRead({notif_ids:[id]}).then(r=>{ if(r&&typeof r.unread==="number"){ INBOX.unread=r.unread; syncBadge(); } }).catch(()=>{ x.read=false; INBOX.unread=(INBOX.unread||0)+1; syncBadge(); paintInbox(); });
   }
-  if(!x.path){ paintInbox(); return; }
+  const path=notifPath(x);
+  if(!path){ paintInbox(); return; }
   closeSheet();
-  if(x.path==="orders"){ S.oFilter="live"; S.oStage=null; if(x.order_id){ S.open.add(x.order_id); const o=DB.orders.find(z=>z.id===x.order_id); if(o&&(o.exception||o.st>=4)) S.oFilter="done"; } go("orders"); }
-  else if(x.path==="stmt"){ S.oFilter="stmt"; S.oStage=null; go("orders"); }
-  else if(x.path==="wish"){ S.wishView="mine"; go("wish"); }
-  else if(x.path==="live"){ go("live"); }
-  else if(x.path==="cart"){ go("cart"); }
+  if(path==="orders"){ S.oFilter="live"; S.oStage=null; if(x.order_id){ S.open.add(x.order_id); const o=DB.orders.find(z=>z.id===x.order_id); if(o&&(o.exception||o.st>=4)) S.oFilter="done"; } go("orders"); }
+  else if(path==="stmt"){ S.oFilter="stmt"; S.oStage=null; go("orders"); }
+  else if(path==="wish"){ S.wishView="mine"; go("wish"); }
+  else if(path==="live"){ go("live"); }
+  else if(path==="cart"){ go("cart"); }
   else go("home");
 }
 async function inboxReadAll(){
