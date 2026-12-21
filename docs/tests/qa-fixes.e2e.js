@@ -40,7 +40,9 @@ async function run(label, mut, steps) {
         case '/orders/list': return ok(ST.orders);
         case '/statements/list': return ok({ statements: ST.statements });
         case '/cart/update': ST.updates.push(body); { const c = ST.cart.find(x => x.cart_id === body.cart_id) || {}; return ok(Object.assign({}, c, body.price_twd !== undefined ? { price_twd: body.price_twd } : {})); }
-        case '/orders/checkout': if (ST.checkoutErr) return err(400, ST.checkoutErr); return ok(ORD('O-NEW', '待確認'));
+        case '/orders/checkout': ST.checkoutHits = (ST.checkoutHits || 0) + 1;
+          if (ST.checkoutErr) { const e = ST.checkoutErr; if (ST.onCheckoutErr) ST.onCheckoutErr(ST); return err(ST.checkoutErrStatus || 400, e); }
+          return ok(ORD('O-NEW', '待確認'));
         case '/broadcast/shout': return ok(ST.shoutResp);
         case '/cart/add-text': return ok({ cart_id: 'CT' + Date.now(), name: body.name, qty: body.qty, status: 'pending', source: 'text', price_twd: null });
         default: return ok(p.endsWith('list') ? [] : null);
@@ -60,17 +62,43 @@ async function run(label, mut, steps) {
 }
 
 (async () => {
-  // F1 宅配收件人：後端 PICKUP_INCOMPLETE → 表單要標紅字，不可靜默跳回
-  await run('F1 PICKUP_INCOMPLETE', ST => { ST.checkoutErr = { code: 'PICKUP_INCOMPLETE', message: '宅配資料不完整：缺收件人', details: { missing: ['recipient_name'] } }; }, async (page, ST, W, txt) => {
+  // F1 宅配：後端 PICKUP_INCOMPLETE（#74：missing 統一成 store／phone／addr）→ 表單要標紅字，不可靜默跳回
+  await run('F1 PICKUP_INCOMPLETE', ST => { ST.checkoutErr = { code: 'PICKUP_INCOMPLETE', message: '宅配地址無法使用，請重新填寫', details: { missing: ['addr'] } }; }, async (page, ST, W, txt) => {
     const r = {};
     await page.evaluate(() => { S.pick = 'home'; go('cart'); reviewOrder(); }); await W(700);
     await page.click('.shfoot .btn.primary'); await W(1900);
     r.addr_sheet_open = await page.isVisible('#an');
-    r.recipient_red = await page.evaluate(() => { const b = document.querySelector('#an').closest('.field').querySelector('.errmsg'); return !!b && b.textContent === '請填收件人' && document.querySelector('#an').classList.contains('err'); });
+    r.addr_red = await page.evaluate(() => { const b = document.querySelector('#ad').closest('.field').querySelector('.errmsg'); return !!b && b.textContent === '請填收件地址' && document.querySelector('#ad').classList.contains('err'); });
+    r.reason_on_top = (await txt('#addrSrvErr')).includes('宅配地址無法使用，請重新填寫');
+    r.recipient_optional = await page.evaluate(() => document.querySelector('#an').closest('.field').querySelector('label').textContent.includes('選填，沒填就用 LINE 名稱') && !document.querySelector('#an').classList.contains('err'));
     await page.screenshot({ path: out + '/f1-addr.png' });
+    // phone
+    await page.evaluate(() => { closeSheet(); handleInfoErr(new ApiErr('PICKUP_INCOMPLETE', '缺手機', { details: { missing: ['phone'] } }), 'home'); }); await W(1500);
+    r.phone_red = await page.evaluate(() => { const b = document.querySelector('#ap').closest('.field').querySelector('.errmsg'); return !!b && b.textContent.includes('請填手機'); });
+    // store → 開門市選擇
+    await page.evaluate(() => { closeSheet(); window.__ps = 0; const o = pickStore; pickStore = function () { window.__ps++; }; handleInfoErr(new ApiErr('PICKUP_INCOMPLETE', '還沒有取貨門市', { details: { missing: ['store'] } }), 'cvs'); }); await W(1500);
+    r.store_opens_picker = await page.evaluate(() => window.__ps === 1);
+    // 收件人留空也可以存（後端用 LINE 名稱補上）
+    await page.evaluate(() => { DB.me.recipient = null; editAddr(true); }); await W(300);
+    r.blank_recipient_ok = await page.evaluate(() => addrErrs() === true);
     // missing 對不到欄位時，把後端原因寫在表單上方
     await page.evaluate(() => { closeSheet(); handleInfoErr(new ApiErr('PICKUP_INCOMPLETE', '宅配地址無法配送', { details: { missing: ['zipcode'] } }), 'home'); }); await W(1500);
     r.unmapped_shows_reason = (await txt('#addrSrvErr')).includes('宅配地址無法配送');
+    return r;
+  });
+
+  // #74 409 CART_ALREADY_ORDERED：提示、重抓購物車和訂單、帶到我的訂單
+  await run('CART_ALREADY_ORDERED', ST => { ST.checkoutErrStatus = 409; ST.checkoutErr = { code: 'CART_ALREADY_ORDERED', message: 'cart items already ordered' };
+    ST.onCheckoutErr = S2 => { S2.cart = []; S2.orders = [ORD('O-DUP', '待確認')]; }; }, async (page, ST, W, txt) => {
+    const r = {};
+    await page.evaluate(() => { S.pick = 'cvs'; DB.me.pickup = '7-11 大安門市'; DB.me.pickupAddr = '台北市'; go('cart'); reviewOrder(); }); await W(700);
+    await page.click('.shfoot .btn.primary'); await W(1200);
+    r.toast = (await txt('#toast')).includes('這些商品已經結帳過了') && !(await txt('#toast')).includes('already');
+    r.on_orders = await page.evaluate(() => S.tab === 'orders' && S.oFilter === 'live');
+    r.cart_refetched = await page.evaluate(() => S.cart.length === 0);
+    r.orders_refetched = await page.evaluate(() => DB.orders.some(o => o.id === 'O-DUP'));
+    r.sheet_closed = await page.evaluate(() => !document.querySelector('#sheet').classList.contains('show'));
+    r.sent_once = ST.checkoutHits === 1;
     return r;
   });
 
@@ -105,8 +133,9 @@ async function run(label, mut, steps) {
       ORD('O-Q', '已報價', { invoice: { type: 'tax', tax_id: '12345678', company: '測試公司' } }),
       ORD('O-C', '已報價', { invoice: { type: 'carrier', carrier: '/XYZ9876' }, statement_id: 'S-2' }),
       ORD('O-D', '已報價', { invoice: { type: 'tax', tax_id: '12345678', company: '測試公司' }, statement_id: 'S-2' }),
-      ORD('O-HOME', '已出貨', { pickup: '宅配到府', shipments: [{ tracking_no: null }] }),      // F6 宅配、沒物流商
-      ORD('O-711', '已出貨', { shipments: [{ carrier: '7-11', tracking_no: 'A123' }] }),
+      ORD('O-HOME', '已出貨', { pickup: '宅配到府', shipments: [{ status: 'shipped', tracking_no: null }] }),      // F6 宅配、沒物流商
+      ORD('O-711', '已出貨', { shipments: [{ carrier: '7-11', status: 'shipped', tracking_no: 'A123' }] }),
+      ORD('O-TXTINV', '已報價', { invoice: '手機載具 /AB12+3C' }),
       ORD('O-ARR', '已送達', { shipments: [{ carrier: '7-11', tracking_no: 'B456' }] }),
       ORD('O-BARE', '待確認', { pickup: '', invoice: null })];                                 // F15
     ST.statements = [{ statement_id: 'S-2', order_ids: ['O-C', 'O-D'], total_amount: 1000, payment_status: '待付款', created_at: iso(now) },
@@ -122,6 +151,7 @@ async function run(label, mut, steps) {
     r.f14_no_checkout_btn = await page.evaluate(() => { const p = document.querySelector('#pendCheckout'); return !!p && !/去結帳/.test(p.textContent) && !!p.querySelector('[data-pend-allcancel]'); });
     // F15
     r.f15_no_blank_rows = await page.evaluate(() => { const d = [...document.querySelectorAll('#view details.order')].find(x => x.textContent.includes('O-BARE')); return !!d && !/取貨：|發票：/.test(d.textContent); });
+    r.f15_inv_text = await page.evaluate(() => { const d = [...document.querySelectorAll('#view details.order')].find(x => x.textContent.includes('O-TXTINV')); return !!d && d.textContent.includes('發票：手機載具 /AB12+3C'); });
     r.f15_inv_object_text = await page.evaluate(() => { const d = [...document.querySelectorAll('#view details.order')].find(x => x.textContent.includes('O-Q')); return !!d && d.textContent.includes('發票：統編 12345678 測試公司') && !d.textContent.includes('[object Object]'); });
     // F6
     r.f6_home_label = await page.evaluate(() => { const d = [...document.querySelectorAll('#view details.order')].find(x => x.textContent.includes('O-HOME')); const l = d && d.querySelector('[data-shipline]'); return !!l && l.textContent.includes('物流待更新') && !d.textContent.includes('7-11 交貨便'); });

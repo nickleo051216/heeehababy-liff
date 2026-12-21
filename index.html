@@ -921,7 +921,7 @@ ApiErr.prototype=Object.create(Error.prototype);
 async function call(path,opt,label){
   NET.busy++; paintNet();
   try{ const r=await req(path,opt); NET.lastError=null; return r; }
-  catch(e){ NET.lastError=e; if(e.code!=="RELOGIN") toast((label?label+"：":"")+e.message,2800); throw e; }
+  catch(e){ NET.lastError=e; if(e.code!=="RELOGIN"&&e.code!=="CART_ALREADY_ORDERED") toast((label?label+"：":"")+e.message,2800); throw e; }
   finally{ NET.busy--; paintNet(); }
 }
 function paintNet(){
@@ -2103,7 +2103,6 @@ function hasStore(){ return !!(DB.me.pickup&&DB.me.pickupAddr); }
 function homeErrors(v){
   v=v||{n:recipientName(),p:DB.me.phone,a:DB.me.addr};
   const e={};
-  if(!String(v.n||"").trim()) e.n="請填收件人";
   if(!/^09\d{8}$/.test(normPhone(v.p))) e.p="手機要是 09 開頭的 10 碼數字";
   if(!String(v.a||"").trim()) e.a="請填收件地址";
   return e;
@@ -2128,8 +2127,9 @@ function fixPickup(type,srv){
   else { if(!srv) toast("宅配需要收件人、手機和地址",2400); editAddr(true,srv); }
 }
 /* 後端 PICKUP_INCOMPLETE 的 details.missing → 收件地址表單的欄位（QA F1：不可以靜默跳回表單） */
-var MISSING_FIELD={recipient_name:"an",recipient:"an",name:"an",phone:"ap",mobile:"ap",home_addr:"ad",address:"ad",addr:"ad"};
-var MISSING_TEXT={an:"請填收件人",ap:"請填手機（09 開頭的 10 碼數字）",ad:"請填收件地址"};
+/* 後端 #74 統一成 store、phone、addr；其他名稱是舊後端的，留著相容 */
+var MISSING_FIELD={phone:"ap",mobile:"ap",addr:"ad",home_addr:"ad",address:"ad",recipient_name:"an",recipient:"an"};
+var MISSING_TEXT={an:"請確認收件人",ap:"請填手機（09 開頭的 10 碼數字）",ad:"請填收件地址"};
 function pickupMissing(e){
   const d=e&&e.data&&e.data.details||{}, m=[].concat(d.missing||d.fields||[]).map(String);
   const errs={}; m.forEach(k=>{ const id=MISSING_FIELD[k]; if(id) errs[id]=MISSING_TEXT[id]; });
@@ -2151,7 +2151,7 @@ function handleInfoErr(e,type){
 function recipientName(){ return DB.me.recipient||DB.me.name||""; }
 function editAddr(showErr,srv){
   openSheet("收件地址",
-   `<div class="field"><label>收件人</label><input id="an" maxlength="30" value="${esc(DB.me.recipient||"")}" placeholder="${esc(DB.me.name||"請填收件人")}${DB.me.name?"（沒填就用 LINE 名稱）":""}">
+   `<div class="field"><label>收件人 <span class="tiny dim" style="font-weight:400">選填，沒填就用 LINE 名稱</span></label><input id="an" maxlength="30" value="${esc(DB.me.recipient||"")}" placeholder="${esc(DB.me.name||"LINE 名稱")}">
       <div class="tiny dim" style="margin-top:4px">寄件單上的名字，跟 LINE 名稱不同才需要填</div></div>
     <div class="field"><label>手機</label><input id="ap" value="${esc(DB.me.phone)}" inputmode="tel" maxlength="12" placeholder="0912345678"></div>
     <div class="field"><label>地址</label><textarea id="ad" placeholder="例：台北市大安區忠孝東路四段 1 號 5 樓">${esc(DB.me.addr)}</textarea></div>`,
@@ -2335,6 +2335,13 @@ function reviewSheet(C,sums,changedMsg){
       送出後由小幫手現場確認，確認後計入${stmtDaysText()?stmtDaysText()+"的":"下一張"}對帳單。</p>`,
     `<button class="btn primary block" onclick="checkout(this)">${changedMsg?"用新金額送出":"確認送出"}・NT$${nf(sums.total)}</button>`);
 }
+/* 409 CART_ALREADY_ORDERED（後端 #74）：這些品項已經被另一個請求結帳了（例如兩支手機同時按、或網路重送）。
+   不是錯誤，是「已經成功過了」：重抓購物車和訂單，帶到我的訂單 */
+async function alreadyOrdered(){
+  closeSheet(); toast("這些商品已經結帳過了",2600);
+  try{ const [c,o]=await Promise.all([API.cartList(),API.orderList()]); applyCart(c); DB.orders=o.map(M.order); }catch(_){}
+  S.oFilter="live"; syncBadge(); go("orders");
+}
 /* 409 CANCEL_PENDING：結帳裡有品項正在申請取消。把那幾筆標成取消審核中，回購物車 */
 function cancelPending(e){
   const d=e&&e.data&&e.data.details||{};
@@ -2404,6 +2411,7 @@ async function checkoutLive(C,btn){
     if(e&&e.code==="PRICE_CHANGED") priceChanged(C,e);
     else if(e&&e.code==="CANCEL_PENDING") cancelPending(e);
     else if(e&&e.code==="OCR_PENDING"){ closeSheet(); refreshCart(); go("cart"); }
+    else if(e&&e.code==="CART_ALREADY_ORDERED") alreadyOrdered();
     else if(handleInfoErr(e,S.pick)) closeSheet();
   }
   });
