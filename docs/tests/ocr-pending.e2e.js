@@ -12,7 +12,7 @@ const B = {
     { cart_id: 'P1', source: 'image', name: 'IMG_6740.jpeg', price_twd: null, qty: 1, status: 'pending', ocr_status: 'pending', ocr_message: 'AI 辨識中，通常 1～2 分鐘', ocr_done: false },
     { cart_id: 'P2', source: 'image', name: '辨識好的照片', price_twd: 350, qty: 1, status: 'pending', ocr_status: 'done', ocr_done: true },
     { cart_id: 'T1', source: 'text', name: '文字品項', price_twd: 500, qty: 1, status: 'pending' },
-    { cart_id: 'L1', source: 'text', name: '已確認品項', price_twd: 600, qty: 1, status: 'confirmed', locked: true },
+    { cart_id: 'L1', source: 'image', name: '已確認品項', price_twd: 600, qty: 1, status: 'confirmed', locked: true, ocr_status: 'done', image_url: 'data:image/svg+xml;utf8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2240%22 height=%2240%22%3E%3Crect width=%2240%22 height=%2240%22 fill=%22%23F5D075%22/%3E%3C/svg%3E' },
     { cart_id: 'L2', source: 'text', name: '取消審核中品項', price_twd: 900, qty: 1, status: 'confirmed', locked: true, cancel_status: 'requested' }],
   confirmBodies: [], checkoutBodies: [], mode: 'ok'
 };
@@ -86,6 +86,9 @@ const B = {
   await page.evaluate(() => reviewOrder()); await W(800);
   const sheet = await txt('#sheet');
   r.review_excludes_cancel = !sheet.includes('取消審核中品項') && sheet.includes('已確認品項');
+  r.review_shows_photo = await page.evaluate(() => { const it = [...document.querySelectorAll('#sheet .item')].find(x => x.textContent.includes('已確認品項'));
+    const img = it && it.querySelector('.ph img'); return !!img && img.getAttribute('src').startsWith('data:image') && img.naturalWidth > 0; });
+  r.review_emoji_fallback = await page.evaluate(() => [...document.querySelectorAll('#sheet .item .ph')].some(x => !x.querySelector('img') && x.textContent.trim().length > 0));
   await page.screenshot({ path: out + '/o2-review.png' });
   await page.click('.shfoot .btn.primary'); await W(900);
   r.checkout_excludes_cancel = B.checkoutBodies[0] && B.checkoutBodies[0].cart_ids.indexOf('L2') < 0;

@@ -128,7 +128,8 @@ border-radius:11px;padding:9px 12px;margin-bottom:10px}
 .item{display:flex;gap:11px;padding:13px 14px;border-bottom:1px solid var(--line-soft)}
 .item:last-child{border-bottom:none}
 .item .ph{width:56px;height:56px;border-radius:10px;background:var(--surface-2);display:grid;place-items:center;font-size:24px;flex:none;overflow:hidden}
-.item .ph img{width:100%;height:100%;object-fit:cover}
+.item .ph img,.ph>img.thumb{width:100%;height:100%;object-fit:cover;display:block}
+.shipsel .ph{overflow:hidden}
 .item .info{flex:1;min-width:0}
 .item .info b{display:block;font-size:13.5px;font-weight:500;line-height:1.45}
 .qty{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
@@ -1000,7 +1001,7 @@ var M={
     return {id:o.order_id,trip:(TRIP&&TRIP.code===o.batch)?TRIP.name:(o.batch||""),date:fmtDate(o.created_at),
       st:st>=0?st:0,exception:st<0?o.status:null,pay:o.payment_status,split_shipped:!!o.split_shipped,stmt:o.statement_id,
       shipGroup:o.ship_group_id||null,parent:o.parent_order_id||null,
-      items:(o.items||[]).map(i=>({id:i.item_id||null,n:i.name,q:i.qty,p:i.unit_price_twd||0,jpy:i.jpy_taxed||0,e:ICON[i.source]||"🛍️",ist:i.item_status,src:i.source,size:i.size||null})),
+      items:(o.items||[]).map(i=>({id:i.item_id||null,n:i.name,img:i.image_url||null,q:i.qty,p:i.unit_price_twd||0,jpy:i.jpy_taxed||0,e:ICON[i.source]||"🛍️",ist:i.item_status,src:i.source,size:i.size||null})),
       total:o.total_twd,ship:o.ship_fee_twd||0,pickup:o.pickup||"",pickupAddr:o.pickup_addr||"",recipient:o.recipient_name||"",inv:o.invoice||"",note:o.note||"",log,
       splits:(o.shipments||[]).length?o.shipments.map((sh,i,a)=>({no:a.length>1?`子單 ${i+1}／${a.length}`:"單批出貨",items:"全部品項",
         carrier:CARRIER_CODE[sh.carrier]||"cvs711",no2:sh.tracking_no,eta:sh.eta||"",step:4,trace:[]})):null}; },
@@ -1759,6 +1760,8 @@ async function refreshCart(){
 function cancelAsk(k){
   const l=S.cart.find(x=>x.k===k); if(!l) return;
   openSheet("申請取消",`
+    <div class="list" style="margin-bottom:10px"><div class="item">${phThumb(l.img,l.e,lineTitle(l))}<div class="info">
+      <b>${esc(lineTitle(l))}</b><div class="tiny dim">× ${l.q}${l.p?`　NT$${nf(l.p*l.q)}`:""}</div></div></div></div>
     <div class="alert gold" style="margin-top:0"><b>${esc(lineTitle(l))}</b> × ${l.q}<br>
       這筆已經送小幫手採買。送出申請後由店家確認，同意才會從購物車移除。</div>
     <div class="field" style="margin-top:12px"><label>原因（選填）</label>
@@ -1866,7 +1869,7 @@ function shoutAck(no,n){
     <div class="alert beni" style="margin-top:0">
       <b>喊單＝確定購買</b><br>連線商品是小幫手在現場替你拿下的實體商品，喊了就會被結進帳，不是先放著看看。</div>
     <div class="list" style="margin-top:12px"><div class="item">
-      <div class="ph">${it.e}</div><div class="info"><b>${esc(it.n)}</b>
+      ${phThumb(it.img,it.e,it.n)}<div class="info"><b>${esc(it.n)}</b>
         ${it.sizes&&S.sz[no]?`<div class="tiny dim">尺寸 ${esc(S.sz[no])}</div>`:""}
         <div class="sm" style="font-weight:900;color:var(--pine-deep);margin-top:3px">NT$${nf(it.p)} × ${n}</div></div></div></div>
     <div class="sm" style="color:var(--ink-2);line-height:1.9;margin-top:12px">
@@ -1894,7 +1897,7 @@ function shoutMore(no){
   const it=DB.broadcast.find(x=>x.no===no);
   openSheet("喊單",
    `<div class="row" style="align-items:flex-start">
-      <div style="width:62px;height:62px;border-radius:11px;background:var(--surface-2);display:grid;place-items:center;font-size:28px;flex:none">${it.e}</div>
+      ${phThumb(it.img,it.e,it.n,"width:62px;height:62px;border-radius:11px;background:var(--surface-2);display:grid;place-items:center;font-size:28px;flex:none;overflow:hidden")}
       <div><b class="sm" style="font-weight:700">${it.n}</b>
         <div style="font-weight:900;color:var(--pine-deep);font-size:17px">NT$${nf(it.p)}</div>
         <div class="tiny dim">現場剩 ${it.left} / ${it.qty} 份</div></div></div>
@@ -2190,7 +2193,7 @@ function reviewSheet(C,sums,changedMsg){
   openSheet("確認訂單",`
     ${changedMsg?`<div class="alert beni" id="priceChanged" style="margin:0 0 10px"><b>金額有更新，請再確認一次</b><br>${esc(changedMsg)}</div>`:""}
     <div class="list">${C.map(l=>
-      `<div class="item"><div class="ph">${l.e}</div><div class="info">
+      `<div class="item">${phThumb(l.img,l.e,lineTitle(l))}<div class="info">
         <b>${esc(lineTitle(l))}</b><div class="tiny dim">× ${l.q}　<span class="pill ${SRC[l.src].c}" style="padding:1px 7px;font-size:10.5px">${SRC[l.src].e} ${SRC[l.src].t}</span>${l._chg?`　<b style="color:var(--beni)">單價已更新</b>`:""}</div></div>
         <div class="sm" style="font-weight:700;align-self:center">${l.p?`NT$${nf(l.p*l.q)}`:"待報價"}</div></div>`).join("")}</div>
     <div class="sumbox" style="margin-top:12px">
@@ -3080,6 +3083,12 @@ function vCart(){
     <button class="btn primary block" style="margin-top:12px" onclick="reviewOrder()">下一步・確認訂單</button>
     <button class="btn quiet block" style="margin-top:9px" onclick="go('home')">繼續下單</button></div></div></div>`}`;
 }
+/* 清單左邊的小圖：有照片就顯示縮圖（點了放大），沒有才退回來源 emoji */
+function phThumb(img,e,title,style){
+  const st=style?` style="${style}"`:"";
+  return img?`<div class="ph zoomable"${st} onclick="event.stopPropagation();lightbox('img','${jsq(img)}','${jsq(title||"")}')"><img class="thumb" src="${esc(img)}" alt="" loading="lazy" onerror="imgExpired()"></div>`
+    :`<div class="ph"${st}>${e||"🛍️"}</div>`;
+}
 /* 拍照下單：辨識還沒結束時，後端的 name 是客人手機的原始檔名（IMG_6740.jpeg），
    file_name 是系統暫存檔名（ocr_temp_…）。這兩個都不給客人看。 */
 const OCR_WAIT_NOTE="AI 辨識中，完成後自動更新";
@@ -3500,8 +3509,9 @@ function orderCard(o){
       ${!o.exception&&o.st===0?`<div class="alert gold"><b>小幫手確認中</b><br>現場確認商品與價格後會回報，確認後才會計入對帳單。</div>`:""}
       <div class="hr" style="margin:10px 0"></div>
       ${o.items.map(i=>`<div class="row" style="margin-bottom:8px">
-        <div class="zoomable" style="width:38px;height:38px;font-size:17px;border-radius:9px;background:var(--surface-2);display:grid;place-items:center;flex:none"
-          onclick="lightbox('emoji','${jsq(i.e)}','${jsq(i.n)}')">${i.e}</div>
+        ${i.img?phThumb(i.img,i.e,i.n,"width:38px;height:38px;border-radius:9px;background:var(--surface-2);flex:none;overflow:hidden")
+          :`<div class="zoomable" style="width:38px;height:38px;font-size:17px;border-radius:9px;background:var(--surface-2);display:grid;place-items:center;flex:none"
+          onclick="lightbox('emoji','${jsq(i.e)}','${jsq(i.n)}')">${i.e}</div>`}
         <div style="flex:1;min-width:0"><div class="sm">${esc(i.n)}</div>
           <div class="tiny dim">${i.size?`尺寸 ${esc(i.size)}　`:""}× ${i.q}　${i.jpy?`税込 ¥${nf(i.jpy)}　`:""}
             <span style="color:${i.ist==="已到貨"?"var(--pine)":"var(--ink-3)"};font-weight:700">${i.ist}</span></div></div>
@@ -3620,10 +3630,10 @@ function shipStart(kind){
     <div class="alert gold" style="margin-top:0">${o.id}：已到貨 <b>${arr.length}</b> 項可以先寄，另 <b>${pen.length}</b> 項之後再寄。</div>
     <div class="h2" style="margin:14px 0 6px">先寄這些（可取消勾選）</div>
     ${arr.map(i=>`<label class="shipsel"><input type="checkbox" class="splitit" value="${esc(i.id||"")}" checked>
-      <div class="ph">${i.e}</div><div style="flex:1;min-width:0"><div class="sm">${esc(i.n)}</div>
+      ${phThumb(i.img,i.e,i.n)}<div style="flex:1;min-width:0"><div class="sm">${esc(i.n)}</div>
       <div class="tiny dim">${i.size?`尺寸 ${esc(i.size)}・`:""}× ${i.q}</div></div><span class="pill pine">已到貨</span></label>`).join("")}
     <div class="h2" style="margin:14px 0 6px">之後再寄</div>
-    ${pen.map(i=>`<div class="shipsel" style="cursor:default"><div class="ph">${i.e}</div><div style="flex:1;min-width:0"><div class="sm">${esc(i.n)}</div>
+    ${pen.map(i=>`<div class="shipsel" style="cursor:default">${phThumb(i.img,i.e,i.n)}<div style="flex:1;min-width:0"><div class="sm">${esc(i.n)}</div>
       <div class="tiny dim">× ${i.q}</div></div><span class="pill grey">${esc(i.ist||"")}</span></div>`).join("")}
     ${shipWayField(o)}
     <div class="field" style="margin-top:12px"><label>備註（選填）</label><textarea id="shipnote" rows="2" placeholder="例如：急用，先寄浴巾"></textarea></div>
