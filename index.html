@@ -750,17 +750,28 @@ const jpgName = n => n.replace(/\.[a-z0-9]+$/i,".jpg");
 
 /* 後端給的圖片是 15 分鐘就失效的簽名網址。圖片載入失敗時重拉購物車與許願換新網址，
    一分鐘最多一次，避免壞圖一直觸發。 */
-var IMG_REFRESH={at:0,busy:false};
-function imgExpired(){
-  if(CFG.mock||IMG_REFRESH.busy||Date.now()-IMG_REFRESH.at<60000) return;
+var IMG_REFRESH={at:0,busy:false,gap:30000};
+/* 圖片載不到時的佔位圖：淡色底＋小圖示，不顯示破圖和 alt 文字 */
+var IMG_PH="data:image/svg+xml;utf8,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" fill="#F7EFE2"/><path d="M24 52l10-12 8 9 6-7 8 10z" fill="#E2D3BC"/><circle cx="31" cy="31" r="5" fill="#E2D3BC"/></svg>');
+function imgErr(el){
+  if(!el||el.dataset.ph) return;
+  el.dataset.ph="1"; el.onerror=null; el.alt=""; el.src=IMG_PH;   // 先換佔位圖，不出現破圖
+  refreshImgs();                                                   // 後端簽的網址會過期：重抓一次拿新網址
+}
+/* 舊名稱保留給還沒改到的地方 */
+function imgExpired(){ refreshImgs(); }
+function refreshImgs(){
+  if(CFG.mock||IMG_REFRESH.busy||Date.now()-IMG_REFRESH.at<IMG_REFRESH.gap) return Promise.resolve(false);   // 30 秒內只重抓一次
   IMG_REFRESH.busy=true; IMG_REFRESH.at=Date.now();
-  Promise.all([req("/cart/list"),req("/wishes/list"),req("/home/summary").catch(()=>null)]).then(([cart,wishes,home])=>{
-    (cart||[]).forEach(c=>{ const l=S.cart.find(x=>x.cid===c.cart_id); if(l&&c.image_url) l.img=c.image_url; });
-    (wishes||[]).forEach(w=>{ const x=DB.wishes.find(y=>y.id===w.wish_id); if(x&&w.picture) x.img=w.picture; });
-    ((home&&home.broadcast)||[]).forEach(b=>{ const x=DB.broadcast.find(y=>y.no===b.send_id); if(x&&b.image_url) x.img=b.image_url; });
-    if(S.wishView==="wall") return loadBoard(true);
-    render();
-  }).catch(()=>{}).finally(()=>{ IMG_REFRESH.busy=false; });
+  const q=path=>req(path,{retry:0});
+  return Promise.allSettled([q("/cart/list"),q("/wishes/list"),q("/home/summary"),q("/orders/list")]).then(([c,w,h,o])=>{
+    try{ if(c.status==="fulfilled") applyCart(c.value); }catch(_){}
+    try{ if(w.status==="fulfilled") DB.wishes=(w.value||[]).map(M.wish); }catch(_){}
+    try{ if(h.status==="fulfilled") applyHome(h.value); }catch(_){}
+    try{ if(o.status==="fulfilled") DB.orders=(o.value||[]).map(M.order); }catch(_){}
+    if(S.wishView==="wall"&&S.tab==="wish") loadBoard(true); else render();
+    return true;
+  }).catch(()=>false).finally(()=>{ IMG_REFRESH.busy=false; });
 }
 
 /* 上傳資訊卡（原始檔名、存放位置、大小）。系統檔名含會員識別碼，不給客人看 */
@@ -869,6 +880,12 @@ async function req(path,{method="GET",body=null,idem=null,retry=CFG.retry}={}){
   if(CFG.mock) return mockApi(path,method,body);
   const ctl=new AbortController();
   const timer=setTimeout(()=>ctl.abort(),CFG.timeout);
+  if(AUTH.idToken&&!tokenFresh(AUTH.idToken)){
+    // 開著 LINE 太久，快取的 ID Token 過期了：先問 LIFF 有沒有新的，沒有就重新登入，不送一輪必然失敗的請求
+    let t=null; try{ t=liff.getIDToken(); }catch(_){}
+    if(t&&tokenFresh(t)) AUTH.idToken=t;
+    else{ clearTimeout(timer); relogin("expired-before-send"); throw new ApiErr("RELOGIN","登入已過期，正在重新登入…"); }
+  }
   const headers={"Content-Type":"application/json"};
   if(AUTH.idToken) headers["Authorization"]="Bearer "+AUTH.idToken;
   if(idem) headers["Idempotency-Key"]=idem;
@@ -880,7 +897,10 @@ async function req(path,{method="GET",body=null,idem=null,retry=CFG.retry}={}){
     if(env&&env.ok===true) return env.data;
     const code=env&&env.error&&env.error.code || (res.status===401?"UNAUTHENTICATED":res.status>=500?"INTERNAL":"ERROR");
     const msg =env&&env.error&&env.error.message || (res.status>=500?"系統忙碌中，稍後再試":"請求無法完成");
-    if(res.status===401) AUTH.ready=false;
+    if(res.status===401){
+      AUTH.ready=false;
+      if(isExpiredMsg(code+" "+msg)){ relogin("401-expired"); throw new ApiErr("RELOGIN","登入已過期，正在重新登入…",{status:401}); }
+    }
     throw new ApiErr(code,msg,{status:res.status,details:env&&env.error&&env.error.details||null});
   }catch(e){
     clearTimeout(timer);
@@ -898,7 +918,7 @@ ApiErr.prototype=Object.create(Error.prototype);
 async function call(path,opt,label){
   NET.busy++; paintNet();
   try{ const r=await req(path,opt); NET.lastError=null; return r; }
-  catch(e){ NET.lastError=e; toast((label?label+"：":"")+e.message,2800); throw e; }
+  catch(e){ NET.lastError=e; if(e.code!=="RELOGIN") toast((label?label+"：":"")+e.message,2800); throw e; }
   finally{ NET.busy--; paintNet(); }
 }
 function paintNet(){
@@ -1210,14 +1230,54 @@ function maintenance(){
   const nav=$(".tabs"); if(nav) nav.style.display="none";
 }
 
-/* LINE 登入憑證過期時重新登入一次；同一分頁只試一次，避免後端設定錯誤時無限跳轉 */
-function relogin(){
-  if(!ENV.sdk) return false;
+/* LINE 的 ID Token 過期處理
+   liff.getIDToken() 會一直回傳快取在瀏覽器裡的 token，客人開著 LINE 超過效期（約 1 小時）、
+   甚至關掉 LIFF 再開，都可能拿到同一顆已過期的 token，後端就全部回 401「IdToken expired」。
+   解法：送出前先看 token 的 exp，過期或剩不到 60 秒就 liff.logout() 清掉快取再 liff.login() 拿新的。
+   同一個分頁（sessionStorage）最多試 2 次，再失敗就請客人關掉重開，避免無限跳轉。 */
+var RELOGIN={key:"relogin_n",max:2,going:false,skewMs:60000};
+function jwtExp(tok){
   try{
-    if(sessionStorage.getItem("relogin")) return false;
-    sessionStorage.setItem("relogin","1");
-    liff.logout(); liff.login({redirectUri:cleanHref()}); return true;
-  }catch(_){ return false; }
+    const b=tok.split(".")[1].replace(/-/g,"+").replace(/_/g,"/");
+    const j=JSON.parse(decodeURIComponent(escape(atob(b+"===".slice((b.length+3)%4)))));
+    return typeof j.exp==="number"?j.exp:null;
+  }catch(_){ return null; }
+}
+/* 解不開（格式不是 JWT）就交給後端判斷，不在前台擋 */
+function tokenFresh(tok){ const exp=jwtExp(tok); return exp==null || exp*1000-Date.now()>RELOGIN.skewMs; }
+function isExpiredMsg(t){ return /expired|登入已失效|已過期|TOKEN_EXPIRED/i.test(String(t||"")); }
+function reloginCount(){ try{ return +sessionStorage.getItem(RELOGIN.key)||0; }catch(_){ return 0; } }
+function relogin(why){
+  if(CFG.mock||!ENV.sdk) return false;
+  if(RELOGIN.going) return true;                 // 同時好幾支 API 都發現過期，只處理一次
+  RELOGIN.going=true;
+  AUTH.ready=false; AUTH.idToken=null;
+  const n=reloginCount();
+  if(n>=RELOGIN.max){ reloginFailed(); return true; }
+  try{ sessionStorage.setItem(RELOGIN.key,String(n+1)); }catch(_){}
+  splash();
+  const href=cleanHref();
+  try{ liff.logout(); }catch(_){}
+  try{ liff.login({redirectUri:href}); }catch(_){}
+  // 在 LINE 內 liff.login() 可能不跳轉；重新整理後 liff.init 會自動登入、拿到新的 token。
+  // 外部瀏覽器會跳到 LINE 登入頁（正常），不要搶著重新整理。
+  if(ENV.inClient) setTimeout(()=>{ try{ location.replace(href); }catch(_){ location.reload(); } },1200);
+  return true;
+}
+function reloginFailed(){
+  const el=$("#view"); if(!el) return;
+  el.innerHTML=`<div class="wrap"><div class="empty" id="reloginFailed" style="padding:70px 22px">
+    <div style="font-size:38px">🔑</div>
+    <h3>LINE 登入已過期</h3>
+    <p>請關閉這個頁面後重新開啟。<br>如果一直出現，請先關閉 LINE 再開一次，或直接在聊天室找小幫手。</p>
+    <button class="btn primary" style="margin-top:16px" onclick="closeApp()">關閉頁面</button>
+    <button class="btn quiet" style="margin-top:8px" onclick="retryLogin()">再試一次</button></div></div>`;
+  const nav=$(".tabs"); if(nav) nav.style.display="none";
+}
+/* 客人自己按「再試一次」才重新計數，不會自動無限重試 */
+function retryLogin(){
+  try{ sessionStorage.removeItem(RELOGIN.key); }catch(_){}
+  RELOGIN.going=false; relogin("user-retry");
 }
 
 /* 後端有回應、但資料載不完整時的畫面（例如登入逾時、單一端點出錯） */
@@ -1256,7 +1316,7 @@ function pollOcr(cid,line){
       const done = c.ocr_done!=null ? c.ocr_done===true : (c.price_twd!=null||c.ai_confidence!=="low");
       if(done){
         const l=S.cart.find(x=>x.cid===cid);
-        if(l){ const m=M.cart(c); Object.assign(l,m,{k:l.k,img:l.img||m.img}); }
+        if(l){ const m=M.cart(c); Object.assign(l,m,{k:l.k,img:m.img||l.img}); }   // 後端給的新網址優先（舊的簽名網址會過期）
         stopPoll(cid); render();
         toast(c.price_twd!=null?"辨識完成，請確認商品與價格":"無法辨識金額，請自行填寫名稱與價格",2600);
         return;
@@ -1298,6 +1358,7 @@ async function initLiff(){
     if(!AUTH.idToken){                              // LIFF 沒開 openid 權限時會是 null，之後每支 API 都 401
       toast("LINE 登入資訊不完整，請稍後再試或聯絡官方客服",3200); loadFailed(); return false;
     }
+    if(!tokenFresh(AUTH.idToken)){ relogin("expired-at-init"); return false; }   // 不先送一輪必然失敗的請求
     AUTH.ready=true; ENV.ready=true;
     loadLineExtras();
     routeDeepLink();
@@ -1436,11 +1497,12 @@ async function boot(){
   }catch(e){
     /* 正式模式載不到資料時不能退回示範資料：客人會看到假的團次與訂單，還可能照著操作 */
     if(!CFG.mock){
-      if(e&&e.code==="UNAUTHENTICATED"&&relogin()) return;
+      if(e&&e.code==="RELOGIN") return;
+      if(e&&e.code==="UNAUTHENTICATED"&&relogin("401")) return;
       loadFailed(); return;
     }
   }
-  try{ sessionStorage.removeItem("relogin"); }catch(_){}
+  try{ sessionStorage.removeItem(RELOGIN.key); }catch(_){}
   document.body.classList.remove("guest");
   const nav=$(".tabs"); if(nav) nav.style.display="";   // 從維護或載入失敗畫面恢復
   render();
@@ -1484,12 +1546,13 @@ function syncAll(force){
   if(!force&&Date.now()-SYNC.at<SYNC.gap) return Promise.resolve(false);
   SYNC.at=Date.now();
   const q=path=>req(path,{retry:0});         // 背景重抓不跳錯誤提示
-  SYNC.busy=Promise.allSettled([q("/home/summary"),q("/cart/list"),q("/orders/list"),q("/statements/list")]).then(([h,c,o,t])=>{
+  SYNC.busy=Promise.allSettled([q("/home/summary"),q("/cart/list"),q("/orders/list"),q("/statements/list"),q("/wishes/list")]).then(([h,c,o,t,w])=>{
     let changed=false;
     try{ if(h.status==="fulfilled"){ applyHome(h.value); changed=true; } }catch(_){}
     try{ if(c.status==="fulfilled"){ applyCart(c.value); changed=true; } }catch(_){}
     try{ if(o.status==="fulfilled"){ DB.orders=o.value.map(M.order); changed=true; } }catch(_){}
     try{ if(t.status==="fulfilled"&&t.value&&t.value.statements){ DB.stmts=t.value.statements.map(M.stmt); changed=true; } }catch(_){}
+    try{ if(w.status==="fulfilled"&&Array.isArray(w.value)){ DB.wishes=w.value.map(M.wish); changed=true; } }catch(_){}
     if(changed){ syncBadge(); render(); }
     return changed;
   }).catch(()=>false).finally(()=>{ SYNC.busy=null; });
@@ -1737,7 +1800,7 @@ var _lbZoom=1;
 function lightbox(kind,val,cap){
   _lbZoom=1;
   $("#lbwrap").innerHTML = kind==="img"
-    ? `<img id="lbimg" src="${val}" alt="${esc(cap||"")}" ondblclick="lbZoom(event)" onclick="event.stopPropagation()">`
+    ? `<img id="lbimg" src="${val}" alt="" onerror="imgErr(this)" ondblclick="lbZoom(event)" onclick="event.stopPropagation()">`
     : `<div class="big" onclick="event.stopPropagation()">${val}</div>`;
   $("#lbcap").textContent = cap||"";
   $("#lbz").style.display = kind==="img" ? "block" : "none";
@@ -2864,7 +2927,7 @@ function bcCard(it){
       ${it.img
         ? `<div class="zoomable" style="width:72px;height:72px;border-radius:11px;background:var(--peach);overflow:hidden;flex:none"
             onclick="lightbox('img','${jsq(it.img)}','${jsq(it.n)}')">
-            <img src="${esc(it.img)}" alt="${esc(it.n)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="imgExpired()"></div>`
+            <img src="${esc(it.img)}" alt="${esc(it.n)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="imgErr(this)"></div>`
         : `<div class="zoomable" style="width:56px;height:56px;border-radius:11px;background:var(--peach);display:grid;place-items:center;font-size:26px;flex:none"
             onclick="lightbox('emoji','${jsq(it.e)}','${jsq(it.n)}')">${it.e}</div>`}
       <div style="flex:1;min-width:0">
@@ -3120,7 +3183,7 @@ function vCart(){
 /* 清單左邊的小圖：有照片就顯示縮圖（點了放大），沒有才退回來源 emoji */
 function phThumb(img,e,title,style){
   const st=style?` style="${style}"`:"";
-  return img?`<div class="ph zoomable"${st} onclick="event.stopPropagation();lightbox('img','${jsq(img)}','${jsq(title||"")}')"><img class="thumb" src="${esc(img)}" alt="" loading="lazy" onerror="imgExpired()"></div>`
+  return img?`<div class="ph zoomable"${st} onclick="event.stopPropagation();lightbox('img','${jsq(img)}','${jsq(title||"")}')"><img class="thumb" src="${esc(img)}" alt="" loading="lazy" onerror="imgErr(this)"></div>`
     :`<div class="ph"${st}>${e||"🛍️"}</div>`;
 }
 /* 拍照下單：辨識還沒結束時，後端的 name 是客人手機的原始檔名（IMG_6740.jpeg），
@@ -3164,7 +3227,7 @@ function cartLine(l){
   const c=SRC[l.src], cf=l.conf?CONF[l.conf]:null;
   return `<div class="item" style="background:var(--surface);border:1px solid var(--line-soft);border-radius:13px;margin-bottom:9px">
     <div class="ph ${l.img?"zoomable":""}" ${l.img?`onclick="lightbox('img','${jsq(l.img)}','${jsq(lineTitle(l))}')"`:""}>
-      ${l.img?`<img src="${l.img}" onerror="imgExpired()">`:l.e}</div>
+      ${l.img?`<img src="${l.img}" onerror="imgErr(this)">`:l.e}</div>
     <div class="info">
       <div class="row" style="gap:6px;margin-bottom:3px">
         <span class="pill ${c.c}" style="padding:1px 7px;font-size:10.5px">${c.e} ${c.t}</span>
@@ -3229,7 +3292,7 @@ function homeTree(){
     <div class="tree mini" onclick="openWall()" style="cursor:pointer">
       <img class="treeimg" src="assets/tree.png" alt="" onload="this.parentNode.classList.add('hasimg')" onerror="this.remove()">
       <div class="canopy">${rows.length?rows.map(b=>`<div class="leafcard">
-          ${b.img?`<img src="${b.img}" alt="" onerror="imgExpired()">`:`<div class="ph">⭐</div>`}
+          ${b.img?`<img src="${b.img}" alt="" onerror="imgErr(this)">`:`<div class="ph">⭐</div>`}
           <span class="lname">${esc(b.title)}</span><span class="lwant">🙋 ${b.wants}</span>${progLine(b)}</div>`).join("")
         :`<p class="tiny" style="grid-column:1/-1;text-align:center;margin:8px 0">還沒有人把願望掛上來，第一個許願吧 🌱</p>`}</div>
       <div class="trunk" aria-hidden="true"></div>
@@ -3242,10 +3305,10 @@ function livePhoto(it){
   const imgs=(it.imgs&&it.imgs.length?it.imgs:(it.img?[it.img]:[])).slice(0,4);
   if(!imgs.length) return `<div class="lphoto zoomable" onclick="lightbox('emoji','${jsq(it.e)}','${jsq(it.n)}')"><span>${it.e}</span></div>`;
   if(imgs.length===1) return `<div class="lphoto zoomable" onclick="lightbox('img','${jsq(imgs[0])}','${jsq(it.n)}')">
-        <img src="${esc(imgs[0])}" alt="${esc(it.n)}" loading="lazy" onerror="imgExpired()"></div>`;
+        <img src="${esc(imgs[0])}" alt="${esc(it.n)}" loading="lazy" onerror="imgErr(this)"></div>`;
   /* 多張照片拼成 2×2（2 張左右排、3 張第一張佔左半） */
   return `<div class="lphoto collage n${imgs.length}">${imgs.map((u,i)=>`<div class="ci" onclick="lightbox('img','${jsq(u)}','${jsq(it.n)}（${i+1}/${imgs.length}）')">
-      <img src="${esc(u)}" alt="${esc(it.n)} 第 ${i+1} 張" loading="lazy" onerror="imgExpired()"></div>`).join("")}</div>`;
+      <img src="${esc(u)}" alt="${esc(it.n)} 第 ${i+1} 張" loading="lazy" onerror="imgErr(this)"></div>`).join("")}</div>`;
 }
 function pickSize(no,z){ S.sz[no]=S.sz[no]===z?undefined:z; if(!S.sz[no]) delete S.sz[no]; render(); }
 function liveTile(it){
@@ -3325,7 +3388,7 @@ function vWall(){
         <button class="btn quiet" onclick="loadBoard(true)">再試一次</button></div>`
     :rows.length?`<div class="tree"><img class="treeimg" src="assets/tree.png" alt="" onload="this.parentNode.classList.add('hasimg')" onerror="this.remove()"><div class="canopy">`+rows.map(b=>`<div class="wish wall" data-wall="${esc(b.id)}">
       <div class="row" style="align-items:flex-start">
-        ${b.img?`<img class="pv zoomable" src="${b.img}" alt="" onerror="imgExpired()" onclick="lightbox('img','${jsq(b.img)}','${jsq(b.title)}')">`:`<div class="ph">⭐</div>`}
+        ${b.img?`<img class="pv zoomable" src="${b.img}" alt="" onerror="imgErr(this)" onclick="lightbox('img','${jsq(b.img)}','${jsq(b.title)}')">`:`<div class="ph">⭐</div>`}
         <div style="flex:1;min-width:0">
           <b style="font-size:14px;font-weight:700;line-height:1.45;display:block">${esc(b.title)}</b>
           <div class="wants" style="margin-top:4px">🙋 ${b.wants} 人想要</div>
@@ -3370,7 +3433,7 @@ function wishTab(rows){
 function wishRow(w){
   return `<div class="wrow" data-wish="${esc(w.id)}">
     <div class="wwant"><b>${nf(w.want||1)}</b><span>人想要</span></div>
-    <div class="wthumb" onclick="wishItem('${jsq(w.id)}')">${w.img?`<img src="${esc(w.img)}" alt="" loading="lazy" onerror="imgExpired()">`:"⭐"}</div>
+    <div class="wthumb" onclick="wishItem('${jsq(w.id)}')">${w.img?`<img src="${esc(w.img)}" alt="" loading="lazy" onerror="imgErr(this)">`:"⭐"}</div>
     <div class="winfo" onclick="wishItem('${jsq(w.id)}')"><b>${esc(w.title)}</b>
       ${w.price!=null?`<span class="wprice">NT$${nf(w.price)}</span>`:`<span class="wprice tbd">等報價</span>`}
       ${w.tab==="unavailable"?`<span class="tiny dim">・${esc(WST[w.st]?WST[w.st].t:"暫時找不到")}</span>`:""}</div>
@@ -3396,7 +3459,7 @@ function wishItem(id){
   S._wq=Math.min(99,Math.max(1,parseInt(w.qty,10)||1)); S._wid=id;
   const s=WST[w.st]||WST.parsing;
   openSheet("許願商品",`
-    <div class="wbig ${w.img?"":"noimg"}">${w.img?`<img class="zoomable" src="${esc(w.img)}" alt="" onclick="lightbox('img','${jsq(w.img)}','${jsq(w.title)}')" onerror="imgExpired()">`:"⭐"}</div>
+    <div class="wbig ${w.img?"":"noimg"}">${w.img?`<img class="zoomable" src="${esc(w.img)}" alt="" onclick="lightbox('img','${jsq(w.img)}','${jsq(w.title)}')" onerror="imgErr(this)">`:"⭐"}</div>
     <b style="font-size:16.5px;font-weight:800;line-height:1.45;display:block">${esc(w.title)}</b>
     <div class="between" style="margin-top:6px"><span class="tiny dim">${nf(w.want||1)} 人想要</span>
       <span>${w.price!=null?`單價 <b class="wprice" style="font-size:17px">NT$${nf(w.price)}</b>`:`<span class="wprice tbd">等報價</span>`}</span></div>
@@ -3472,7 +3535,7 @@ function pendSection(){
     <div class="between"><h3>已送採買・待結帳 ${qty} 件</h3><span class="tiny dim">小計 NT$${nf(sub)}${noPrice?"＋待報價":""}</span></div>
     <p class="tiny dim" style="margin:4px 0 8px;line-height:1.6">小幫手已經在幫你買，結帳後會變成正式訂單。</p>
     <div>${C.slice(0,5).map(l=>`<div class="prow">
-      <div class="pth">${l.img?`<img src="${esc(l.img)}" alt="" onerror="imgExpired()">`:l.e}</div>
+      <div class="pth">${l.img?`<img src="${esc(l.img)}" alt="" onerror="imgErr(this)">`:l.e}</div>
       <div style="flex:1;min-width:0"><div class="sm" style="font-weight:600;line-height:1.4">${esc(lineTitle(l))}</div>
         <div class="tiny dim">× ${l.q}${l.cancel==="requested"?`・<span style="color:var(--gold);font-weight:700">取消申請審核中</span>`:l.cancel==="rejected"?`・<span style="color:var(--beni);font-weight:700">店家未同意取消</span>`:""}</div></div>
       <div class="sm" style="font-weight:800;color:var(--pine-deep)">${l.p?`NT$${nf(l.p*l.q)}`:`<span class="tiny" style="color:var(--gold)">待報價</span>`}</div></div>`).join("")}
