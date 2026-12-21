@@ -66,6 +66,9 @@ const txt = async (page, s) => (await page.textContent(s) || '').replace(/\s+/g,
     r.order_btn_note = await page.evaluate(() => (document.querySelector('[data-early] .tiny') || {}).textContent || '');
     await page.evaluate(() => { DB.orders.forEach(o => S.open.add(o.id)); render(); }); await page.waitForTimeout(200);
     await page.screenshot({ path: out + '/e1-live-card.png' });
+    // 同一張訂單卡最多一顆結帳按鈕：已報價的放在時間軸、已到貨的放在卡片上方
+    r.one_btn_per_card = await page.evaluate(() => [...document.querySelectorAll('#view details.order')].every(d => d.querySelectorAll('[onclick^="earlyAsk"]').length <= 1));
+    r.quoted_btn_on_timeline = await page.evaluate(() => { const d = [...document.querySelectorAll('#view details.order')].find(x => x.textContent.includes('O-1')); return !!d && !d.querySelector('[data-early]') && !!d.querySelector('.tl [onclick^="earlyAsk"]'); });
     // 點卡片 → 確認視窗 → 開對帳單（連點只送一次）→ 直接到付款畫面
     await page.click('#earlyCard .btn.primary'); await page.waitForTimeout(300);
     r.ask_sheet = (await txt(page, '#sheet')).includes('2 筆訂單');

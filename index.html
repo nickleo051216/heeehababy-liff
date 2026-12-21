@@ -154,7 +154,12 @@ details.order>summary::-webkit-details-marker{display:none}
 .tlrow.done .tldot{background:var(--pine)}
 .tlrow.now .tldot{background:var(--gold);box-shadow:0 0 0 4px var(--gold-soft)}
 .tl b{font-size:13.5px;font-weight:700;display:block}.tl span{font-size:11.5px;color:var(--ink-3)}
-.tlrow.todo b{color:var(--ink-3);font-weight:500}
+.tlrow.later b{color:var(--ink-3);font-weight:500}
+.tl .tlrow.now::before{background:var(--line)}
+.tlrow.later .tldot{width:8px;height:8px;margin:5px 2px 0;background:var(--line)}
+.tl .tlnote{display:block;font-size:12px;color:var(--ink-2);margin-top:3px;line-height:1.6}
+.pill.buy{background:#E3ECF6;color:#2F5B8A}
+.pill.arr{background:#EFE7F6;color:#5B3F7A}
 .ship{background:var(--surface-2);border-radius:11px;padding:11px 12px;margin-top:9px;border-left:3px solid var(--pine)}
 .ship.warn{border-left-color:var(--gold)}
 .alert{border-radius:11px;padding:11px 12px;font-size:12.5px;line-height:1.6;margin-top:10px}
@@ -968,7 +973,6 @@ var API={
   inboxList    : (before)=>G_("/inbox/list?limit=30"+(before?"&before="+encodeURIComponent(before):""),"載入通知"),
   inboxRead    : (b)=>P_("/inbox/read",b,"標為已讀"),
   staffJoin    : (code)=>P_("/staff/join",{code},"邀請碼"),
-  received     : (oid)=>P_("/orders/received",{order_id:oid},"回報收到"),
   track        : (oid)=>G_("/shipments/track?order_id="+encodeURIComponent(oid),"查詢物流"),
   stmtList     : ()=>G_("/statements/list","載入對帳單"),
   reportTransfer:(sid,last5,shot)=>P_("/statements/report-transfer",shot?{statement_id:sid,last5,screenshot:shot}:{statement_id:sid,last5},"回報付款","report:"+sid),
@@ -1019,7 +1023,7 @@ var M={
     return {k:"S"+c.cart_id,cid:c.cart_id,src,ref:src==="broadcast"?c.ref:(c.ref||c.cart_id),n:c.name,nja:c.name_ja||"",
       e:ICON[c.source]||"🛍️",p:c.price_twd,jpy:c.jpy_taxed,q:c.qty,max:99,conf:c.ai_confidence||"high",size:c.size||null,
       st:c.status,note:c.note||"",img:c.image_url||null,file:c.file_name||null,ocrDone:c.ocr_done,
-      locked:!!c.locked,cancel:c.cancel_status||null,
+      locked:!!c.locked,cancel:c.cancel_status||null,trusted:typeof c.price_trusted==="boolean"?c.price_trusted:null,
       ocrStatus:c.ocr_status||null,ocrMsg:c.ocr_message||null,
       at:c.created_at?new Date(c.created_at).getTime():null}; },
   wish:(w)=>wishPool({id:w.wish_id,src:w.ref_url?"連結":w.file_name?"照片":"文字",title:w.name||w.item_name,note:w.note||"",
@@ -1034,10 +1038,11 @@ var M={
     voted:!!b.voted,mine:!!b.mine,quote:b.quote_twd,prog:b.progress_note||null,progAt:b.progress_at||null,budget:b.my_budget||null,dec:b.my_decision||null,
     bc:b.broadcast?{no:b.broadcast.send_id,p:b.broadcast.price_twd,left:b.broadcast.remaining,
       deadline:b.broadcast.deadline_at?fmtTs(b.broadcast.deadline_at):""}:null}),
-  order:(o)=>{ const st=OS.indexOf(o.status); const log={};
-    (o.status_log||[]).forEach(x=>{ const i=OS.indexOf(x.to_status); if(i>=0) log[i]=fmtTs(x.ts); });
+  order:(o)=>{ const bought=o.status==="已購買", st=bought?1:OS.indexOf(o.status), log={};
+    const exc=st<0&&EXC_ST.indexOf(o.status)>=0, unk=st<0&&!exc?String(o.status||""):null;   // 不認得的狀態：照原字顯示，不當成例外
+    (o.status_log||[]).forEach(x=>{ if(x.to_status==="已購買") log.b=fmtTs(x.ts); else { const i=OS.indexOf(x.to_status); if(i>=0) log[i]=fmtTs(x.ts); } });
     return {id:o.order_id,trip:(TRIP&&TRIP.code===o.batch)?TRIP.name:(o.batch||""),date:fmtDate(o.created_at),
-      st:st>=0?st:0,exception:st<0?o.status:null,pay:o.payment_status,split_shipped:!!o.split_shipped,stmt:o.statement_id,
+      st:st>=0?st:0,bought,unk,exception:exc?o.status:null,pay:o.payment_status,split_shipped:!!o.split_shipped,stmt:o.statement_id,
       shipGroup:o.ship_group_id||null,parent:o.parent_order_id||null,
       items:(o.items||[]).map(i=>({id:i.item_id||null,n:i.name,img:i.image_url||null,q:i.qty,p:i.unit_price_twd||0,jpy:i.jpy_taxed||0,e:ICON[i.source]||"🛍️",ist:i.item_status,src:i.source,size:i.size||null})),
       total:o.total_twd,ship:o.ship_fee_twd||0,pickup:o.pickup||"",pickupAddr:o.pickup_addr||"",recipient:o.recipient_name||"",inv:o.invoice||"",note:o.note||"",log,
@@ -1531,6 +1536,7 @@ function applyHome(home){
   if(home.shop.ship_fee) Object.assign(FX,home.shop.ship_fee);   // 運費以後台設定為準
   if(home.shop.ship_free) Object.assign(SHIP_FREE,home.shop.ship_free);
   SHOP.showTrip = typeof home.shop.show_trip_card==="boolean" ? home.shop.show_trip_card : null;
+  SHOP.autoQuote = home.shop.auto_quote!==false;     // 後台關掉自動報價時，一律照舊「待小幫手確認」
   if(Array.isArray(home.price_table)) PRICE_TABLE=home.price_table.map(r=>[r.jpy_taxed_max,r.twd]);
   Object.assign(SHOP,{name:home.shop.name,bankName:home.shop.bank_name,bankCode:home.shop.bank_code,
     bankAccount:home.shop.bank_account,bankHolder:home.shop.bank_holder||"",payDeadlineDays:home.shop.payment_deadline_days,
@@ -1595,6 +1601,12 @@ var SRC = {
 };
 var CONF = { high:{t:"辨識清楚",c:"pine"}, medium:{t:"建議確認",c:"gold"}, low:{t:"請務必確認",c:"beni"} };
 var OS  = ["待確認","已報價","已到貨","已出貨","已送達"];
+/* 客人看到的五段進度（後端狀態：待確認→已報價→已購買→已到貨→已出貨→已送達）。
+   已報價不單獨一段，停在「待確認」；已購買在程式裡仍是 st=1（可以結帳、併單），另外記 bought */
+var STEP5 = ["待確認","已購買","已到貨","已出貨","已送達"];
+var EXC_ST = ["缺貨","已取消"];
+function step5(o){ if(o.st>=2) return o.st; return o.st===1&&o.bought?1:0; }
+function stLabel(o){ return o.unk||(o.st===1&&o.bought?"已購買":OS[o.st]); }
 var OUT="缺貨";
 var PAY = { wait:"待付款", ok:"已核對", chk:"待官方確認" };
 
@@ -1714,10 +1726,10 @@ DB={
           {id:"I-1403",n:"泡沫沐浴乳 補充包 400ml",q:1,jpy:869,p:330,e:"🧴",ist:"已到貨"}],
    total:1940,ship:70,pickup:"7-11 板橋文化門市",pickupAddr:"新北市板橋區文化路188號",
    inv:"手機載具 /AB12+3C",note:"",log:{0:"09/01 21:40",1:"09/02 10:12",2:"09/14 18:05"},splits:null},
-  {id:"ORD-20260906-021",trip:"0913 大阪團",date:"09/06",st:1,pay:"待付款",split_shipped:false,stmt:null,shipGroup:null,parent:null,
+  {id:"ORD-20260906-021",trip:"0913 大阪團",date:"09/06",st:1,bought:true,pay:"待付款",split_shipped:false,stmt:null,shipGroup:null,parent:null,
    items:[{id:"I-2101",n:"日本製 嬰兒純棉短襪 三入組",q:2,jpy:979,p:350,e:"🧦",ist:"待採買",size:"9-12cm"}],
    total:770,ship:70,pickup:"7-11 板橋文化門市",pickupAddr:"新北市板橋區文化路188號",
-   inv:"手機載具 /AB12+3C",note:"",log:{0:"09/06 12:04",1:"09/06 21:15"},splits:null},
+   inv:"手機載具 /AB12+3C",note:"",log:{0:"09/06 12:04",1:"09/06 21:15",b:"09/13 15:40"},splits:null},
   {id:"ORD-20260828-007",trip:"0817 東京團",date:"08/28",st:4,pay:"已核對",split_shipped:false,stmt:"STMT-20260901-0031",shipGroup:"SG-0012",parent:null,
    items:[{n:"Combi 自然吸韻電動吸乳器",q:1,jpy:2519,p:890,e:"🔌",ist:"已到貨"}],
    total:960,ship:70,pickup:"宅配到府",pickupAddr:"新北市板橋區文化路一段188號 5樓",
@@ -2298,6 +2310,15 @@ async function savePrefs(btn){
 }
 function setPick(v){S.pick=v;render();}
 function setInv(v){S.inv=v;render();}
+/* 自動報價（第 3 輪）：結帳時每個品項都有「可信的價格」，後端會直接把訂單建成「已報價」，運費也算好。
+   可信 = 有價格，而且不是 AI 信心 low（喊單、許願報價、客人手動改過的都算）；後端有回 price_trusted 就以後端為準。
+   這裡只負責「送出前的說明文字」；送出後實際是不是已報價，一律看後端回的 order.status。 */
+function priceTrusted(l){
+  if(!l||!(l.p>0)) return false;
+  if(typeof l.trusted==="boolean") return l.trusted;
+  return l.conf!=="low";
+}
+function autoQuoteAll(C){ return SHOP.autoQuote!==false && C.length>0 && C.every(priceTrusted); }
 async function reviewOrder(){
   await freshHome();                 // 運費、免運門檻、匯款資訊以店家最新設定為準
   const C=checkoutLines();
@@ -2317,7 +2338,8 @@ function reviewSheet(C,sums,changedMsg){
     ${changedMsg?`<div class="alert beni" id="priceChanged" style="margin:0 0 10px"><b>金額有更新，請再確認一次</b><br>${esc(changedMsg)}</div>`:""}
     <div class="list">${C.map(l=>
       `<div class="item">${phThumb(l.img,l.e,lineTitle(l))}<div class="info">
-        <b>${esc(lineTitle(l))}</b><div class="tiny dim">× ${l.q}　<span class="pill ${SRC[l.src].c}" style="padding:1px 7px;font-size:10.5px">${SRC[l.src].e} ${SRC[l.src].t}</span>${l._chg?`　<b style="color:var(--beni)">單價已更新</b>`:""}</div></div>
+        <b>${esc(lineTitle(l))}</b><div class="tiny dim">× ${l.q}　<span class="pill ${SRC[l.src].c}" style="padding:1px 7px;font-size:10.5px">${SRC[l.src].e} ${SRC[l.src].t}</span>${l._chg?`　<b style="color:var(--beni)">單價已更新</b>`:""}</div>
+        ${SHOP.autoQuote!==false&&!priceTrusted(l)?`<div class="tiny" data-unquoted="1" style="color:var(--gold);font-weight:700;margin-top:2px">${l.p?"金額待店家確認":"待店家報價"}</div>`:""}</div>
         <div class="sm" style="font-weight:700;align-self:center">${l.p?`NT$${nf(l.p*l.q)}`:"待報價"}</div></div>`).join("")}</div>
     <div class="sumbox" style="margin-top:12px">
       <div class="sumrow"><span>商品小計</span><span>NT$${nf(sums.sub)}</span></div>
@@ -2331,8 +2353,10 @@ function reviewSheet(C,sums,changedMsg){
       <div class="sumrow"><span>發票</span><span>${esc(invText())}</span></div>
       ${S.note?`<div class="sumrow"><span>備註</span><span style="text-align:right;max-width:62%">${esc(S.note)}</span></div>`:""}
     </div>
-    <p class="tiny" style="margin:10px 2px 0;color:var(--beni);line-height:1.7">
-      送出後由小幫手現場確認，確認後計入${stmtDaysText()?stmtDaysText()+"的":"下一張"}對帳單。</p>`,
+    ${autoQuoteAll(C)?`<p class="tiny" id="quoteNote" data-auto="1" style="margin:10px 2px 0;color:var(--pine-deep);font-weight:700;line-height:1.7">
+      送出後金額就確定了，可以直接結帳付款。</p>`
+    :`<p class="tiny" id="quoteNote" data-auto="0" style="margin:10px 2px 0;color:var(--beni);line-height:1.7">
+      送出後由小幫手現場確認，確認後計入${stmtDaysText()?stmtDaysText()+"的":"下一張"}對帳單。${SHOP.autoQuote!==false&&C.some(l=>!priceTrusted(l))?"標示「金額待店家確認」的品項確認後才會報價。":""}</p>`}`,
     `<button class="btn primary block" onclick="checkout(this)">${changedMsg?"用新金額送出":"確認送出"}・NT$${nf(sums.total)}</button>`);
 }
 /* 409 CART_ALREADY_ORDERED（後端 #74）：這些品項已經被另一個請求結帳了（例如兩支手機同時按、或網路重送）。
@@ -2367,16 +2391,16 @@ function checkout(btn){
   if(!C.length)return;
   if(!CFG.mock) return checkoutLive(C,btn);
   if(LOCK.has("checkout")) return;
-  const sub=C.reduce((a,l)=>a+(l.p||0)*l.q,0), ship=shipFee(S.pick,sub), d=new Date(); DB.seq++;
+  const sub=C.reduce((a,l)=>a+(l.p||0)*l.q,0), ship=shipFee(S.pick,sub), d=new Date(), aq=autoQuoteAll(C); DB.seq++;
   const o={id:`ORD-2609${pad(d.getDate())}-${pad(DB.seq)}`,
-    trip:TRIP.name,date:`${d.getMonth()+1}/${pad(d.getDate())}`,st:0,pay:"待付款",
+    trip:TRIP.name,date:`${d.getMonth()+1}/${pad(d.getDate())}`,st:aq?1:0,pay:"待付款",
     split_shipped:false,stmt:null,
     items:C.map((l,i)=>({id:"I-"+DB.seq+"-"+i,n:l.n,q:l.q,p:l.p||0,e:l.e,src:l.src,jpy:l.jpy||0,ist:"待採買",size:l.size||null})),shipGroup:null,parent:null,
     total:sub+ship,ship,
     pickup:S.pick==="cvs"?DB.me.pickup:"宅配到府",
     pickupAddr:S.pick==="cvs"?DB.me.pickupAddr:DB.me.addr,
     inv:invText(),
-    note:S.note,log:{0:now()},splits:null};
+    note:S.note,log:aq?{0:now(),1:now()}:{0:now()},splits:null};
   DB.orders.unshift(o); const kept=S.cart.filter(l=>l.st==="pending"); const sent=C.slice();
   S.cart=kept; S.note=PREFS&&PREFS.note||"";
   API.checkout({cart_ids:C.map(l=>l.cid).filter(Boolean),pickup:{type:S.pick},
@@ -2384,7 +2408,7 @@ function checkout(btn){
     .then(r=>{ if(r&&r.order_id){ const i=DB.orders.indexOf(o); if(i>=0) DB.orders[i]=M.order(r); S.open.add(r.order_id); render(); } })
     .catch(()=>{ DB.orders=DB.orders.filter(x=>x!==o); S.cart=sent.concat(kept); syncBadge(); render(); }); S.open.add(o.id); S.oFilter="live";
   closeSheet(); syncBadge(); go("orders");
-  toast(`訂單 ${o.id} 已送出，小幫手確認後計入對帳單`,2800);
+  orderPlaced(o);
   echoToChat(`🧾 已送出訂單 ${o.id}　共 ${o.items.length} 項　NT$${nf(o.total)}`);
 }
 
@@ -2403,7 +2427,7 @@ async function checkoutLive(C,btn){
     S.cart=S.cart.filter(l=>C.indexOf(l)<0); S.note=PREFS&&PREFS.note||"";
     S.open.add(o.id); S.oFilter="live";
     closeSheet(); syncBadge(); go("orders");
-    toast(`訂單 ${o.id} 已送出，小幫手確認後計入對帳單`,2800);
+    orderPlaced(o);
     echoToChat(`🧾 已送出訂單 ${o.id}　共 ${o.items.length} 項　NT$${nf(o.total)}`);
     C.forEach(l=>{ delete l._chg; });
   }catch(e){
@@ -2417,6 +2441,16 @@ async function checkoutLive(C,btn){
   });
 }
 
+/* 送出成功：訂單已經是「已報價」就直接請客人結帳；否則照舊等小幫手確認 */
+function orderPlaced(o){
+  if(o.st===1&&unbilled(o)){
+    openSheet("訂單成立",`<div class="alert pine" id="placedQuoted" style="margin-top:0"><b>訂單 ${esc(o.id)} 成立，金額 NT$${nf(o.total)}</b><br>金額已經確定，可以現在結帳付款。</div>
+      <p class="sm" style="line-height:1.8;color:var(--ink-2)">不急的話也可以等結算日，${stmtDaysText()?stmtDaysText()+"會":"之後會"}自動開成對帳單。</p>`,
+      `<button class="btn primary block" onclick="earlyAsk()">現在就結帳</button>
+       <button class="btn quiet block" style="margin-top:8px" onclick="closeSheet()">稍後再說</button>`);
+    // 視窗本身就是提示，不再另外跳 toast（會蓋住「現在就結帳」按鈕）
+  }else toast(`訂單 ${o.id} 已送出，小幫手確認後計入對帳單`,2800);
+}
 /* ---------- 訂單 ---------- */
 function setOF(v){S.oFilter=v;S.oStage=null;render();}
 /* 「我的」頁的訂單狀態捷徑：點了直接看那一類訂單 */
@@ -3298,7 +3332,9 @@ function cartLine(l){
         <span class="pill ${c.c}" style="padding:1px 7px;font-size:10.5px">${c.e} ${c.t}</span>
         ${l.st==="pending"&&cf&&l.conf!=="high"&&l.note!==SHOP_QUOTED_NOTE&&l.ocrStatus!=="pending"?`<span class="pill ${cf.c}" style="padding:1px 7px;font-size:10.5px">${cf.t}</span>`:""}
         ${/^小幫手現場幫你買到了/.test(l.note||"")?`<span class="pill pine" style="padding:1px 7px;font-size:10.5px" data-helper="1">🛍️ 小幫手代登</span>`:""}
-        ${l.note===SHOP_QUOTED_NOTE?`<span class="pill pine" style="padding:1px 7px;font-size:10.5px" data-shopq="1">🏷️ 店家已報價・請確認</span>`:""}</div>
+        ${l.note===SHOP_QUOTED_NOTE?`<span class="pill pine" style="padding:1px 7px;font-size:10.5px" data-shopq="1">🏷️ 店家已報價・請確認</span>`:""}
+        ${l.st!=="pending"&&l.p&&SHOP.autoQuote!==false&&!priceTrusted(l)?`<span class="pill gold" style="padding:1px 7px;font-size:10.5px" data-unquoted="1">金額待店家確認</span>`:""}</div>
+      ${l.st==="pending"&&l.p&&l.conf==="low"&&l.ocrStatus!=="pending"?`<div class="tiny" data-lowhint="1" style="color:var(--beni)">AI 不太確定這個金額，不對的話可以按「修改」；改過的價格送出後就能直接報價</div>`:""}
       <b data-title>${esc(lineTitle(l))}</b>
       ${l.size?`<div class="tiny" style="font-weight:700;color:var(--soft-ink)">尺寸 ${esc(l.size)}</div>`:""}
       ${l.nja?`<div class="tiny dim">${esc(l.nja)}</div>`:""}
@@ -3652,8 +3688,11 @@ function orderCard(o){
   const q=o.items.reduce((a,i)=>a+i.q,0);
   const arr=o.items.filter(i=>i.ist==="已到貨"), pen=o.items.filter(i=>i.ist!=="已到貨");
   const tag=o.exception?`<span class="pill beni">${esc(o.exception)}</span>`
+          :o.unk?`<span class="pill grey">${esc(o.unk)}</span>`
           :o.st===0?`<span class="pill grey">待確認</span>`
+          :o.st===1&&o.bought?`<span class="pill buy">已購買</span>`
           :o.st===1?`<span class="pill gold">已報價</span>`
+          :o.st===2?`<span class="pill arr">已到貨</span>`
           :o.st===4?`<span class="pill pine">已送達</span>`:`<span class="pill gold">${OS[o.st]}</span>`;
   return `<details class="order" ${S.open.has(o.id)?"open":""} ontoggle="fold('${o.id}',this.open)">
     <summary><div class="between">
@@ -3665,7 +3704,7 @@ function orderCard(o){
         <div class="tiny ${o.pay==="已核對"?"dim":""}" style="${o.pay==="已核對"?"":"color:var(--beni);font-weight:700"}">${o.pay}</div></div>
     </div></summary>
     <div class="obody">
-      ${unbilled(o)?`<div class="row" style="margin:2px 0 8px;gap:10px;align-items:center" data-early="${esc(o.id)}">
+      ${unbilled(o)&&!(o.st===1&&!o.bought)?`<div class="row" style="margin:2px 0 8px;gap:10px;align-items:center" data-early="${esc(o.id)}">
         <button class="btn soft sm" onclick="earlyAsk()">結帳付款</button>
         <span class="tiny dim" style="flex:1;line-height:1.5">會把 ${unbilledOrders().length} 筆未結算的訂單一起開成一張對帳單</span></div>`:""}
       ${o.exception==="缺貨"?`<div class="alert beni"><b>這張訂單的商品現場缺貨</b><br>缺貨品項不列入對帳單，不會向你收費。有疑問可從「我的 → 轉接客服」詢問小幫手。</div>`
@@ -3699,7 +3738,8 @@ function orderCard(o){
         <span style="flex:1">${pendingReq(o.id)?`<b>寄送申請審核中</b><br>${esc(pendingReq(o.id).kind_zh)}申請已送出，店家確認後會通知`
           : arr.length&&pen.length
           ? `<b>${arr.length} 項已到貨、${pen.length} 項還在採買</b><br>${o.st===1?"可以申請到貨先拆單寄出":"整理中，出貨後會通知"}`
-          : arr.length ? `<b>全部品項已到貨</b><br>整理中，出貨後會通知` : `<b>日本採買中</b><br>到貨後可申請先拆單寄出`}</span>
+          : arr.length ? `<b>全部品項已到貨</b><br>整理中，出貨後會通知`
+          : o.bought ? `<b>小幫手已在日本買到</b><br>商品回台後才能拆單先寄` : `<b>日本採買中</b><br>到貨後可申請先拆單寄出`}</span>
         ${!pendingReq(o.id)&&canSplit(o)?`<button class="btn primary sm" onclick="S.shipSel=new Set(['${o.id}']);shipStart('split')">先拆單寄</button>`:""}
       </div>`:""}
 
@@ -3713,20 +3753,35 @@ function orderCard(o){
       </div>`).join(""):""}
 
       <details class="fold" style="margin-top:10px" ${S.open.has(o.id+"-tl")?"open":""} ontoggle="fold('${o.id}-tl',this.open)">
-        <summary>訂單進度<span class="sumnote">目前：${OS[o.st]}</span></summary>
-        <div class="foldbody"><div class="tl">${OS.map((t,i)=>`
-          <div class="tlrow ${i<o.st?"done":i===o.st?"now done":"todo"}"><div class="tldot"></div>
-          <div><b>${t}</b>${o.log[i]?`<span>${o.log[i]}</span>`:""}</div></div>`).join("")}</div></div></details>
-      ${o.st===3?`<button class="btn quiet block" style="margin-top:10px" onclick="confirmGot('${o.id}')">我已收到</button>`:""}
+        <summary>訂單進度<span class="sumnote">目前：${esc(stLabel(o))}</span></summary>
+        <div class="foldbody">${progress5(o)}</div></details>
       ${o.st===4?`<button class="btn ghost block" style="margin-top:10px" onclick="reorder('${o.id}')">再買一次</button>`:""}
     </div></details>`;
 }
 
+/* 五段進度：已完成、目前用主色；還沒走到的灰色小圓點＋灰字
+   已報價還沒買到的訂單，「現在就結帳」放在時間軸上；訂單卡上方的「結帳付款」只給已買到、已到貨等還沒結算的訂單，避免同一張卡有兩顆按鈕 */
+function progress5(o){
+  const cur=step5(o), at=[o.log[0],o.log.b,o.log[2],o.log[3],o.log[4]];
+  const quoted=o.st===1&&!o.bought&&!o.exception;
+  const note=i=>{
+    if(i!==cur) return "";
+    if(i===0&&quoted) return `<span class="tlnote" data-quoted="1">店家已報價 NT$${nf(o.total)}${o.pay==="已核對"?"・已付款":"，可以先付款"}</span>
+      ${unbilled(o)?`<button class="btn primary sm" style="margin-top:6px" onclick="earlyAsk()">現在就結帳</button>`
+        :o.pay!=="已核對"?`<button class="btn primary sm" style="margin-top:6px" onclick="payStmt('${jsq(o.stmt)}')">去付款</button>`:""}`;
+    if(i===1) return `<span class="tlnote">小幫手已在日本買到，回台後會通知你</span>`;
+    if(i===3) return `<span class="tlnote" data-shipped="1">${isHomeShip(o)?"已寄出，宅配會直接送到府上":"已寄出，請留意取貨通知"}；有物流單號時可以點來查件</span>`;
+    return "";
+  };
+  return `<div class="tl" data-step="${cur}">${o.unk?`<div class="tiny dim" style="margin-bottom:8px">目前狀態：${esc(o.unk)}</div>`:""}${STEP5.map((t,i)=>`
+    <div class="tlrow ${i<cur?"done":i===cur?"now done":"later"}" data-s="${i}"><div class="tldot"></div>
+    <div><b>${t}</b>${at[i]&&i<=cur?`<span>${at[i]}</span>`:""}${note(i)}</div></div>`).join("")}</div>`;
+}
 /* ---------- 出貨申請：併單／到貨先拆單寄（合約 30～32，取代舊的「申請先出貨」） ---------- */
 function pendingReq(oid){ return (DB.shipReqs||[]).find(r=>r.status==="pending"&&r.order_ids.indexOf(oid)>=0)||null; }
 function shipGroupOf(oid){ const r=(DB.shipReqs||[]).find(r=>r.ship_group&&r.ship_group.order_ids.indexOf(oid)>=0); return r?r.ship_group:null; }
 function canMerge(o){ return !o.exception&&(o.st===1||o.st===2)&&!o.shipGroup&&!pendingReq(o.id); }
-function canSplit(o){ if(!canMerge(o)||o.st!==1) return false;
+function canSplit(o){ if(!canMerge(o)||o.st!==1||o.bought) return false;
   const arr=o.items.filter(i=>i.ist==="已到貨").length; return arr>0&&arr<o.items.length; }
 function pickType(o){ return /宅配/.test(o.pickup||"")?"home":"cvs"; }
 function shipToggle(oid,on){ if(!S.shipSel) S.shipSel=new Set(); on?S.shipSel.add(oid):S.shipSel.delete(oid); render(); }
@@ -3736,6 +3791,7 @@ function shipPanel(){
   if(!el.length&&!reqs.length) return "";
   const sel=[...(S.shipSel||new Set())].filter(id=>el.some(o=>o.id===id));
   const one=sel.length===1&&canSplit(DB.orders.find(o=>o.id===sel[0]));
+  const selBought=sel.length===1&&!!(DB.orders.find(o=>o.id===sel[0])||{}).bought;
   return `<section class="shippanel" id="shippanel">
     <div class="shiphead">${mascot("goose","🪿",46)}<h3>我想怎麼寄？</h3></div>
     <p class="tiny dim" style="margin:0 0 6px;line-height:1.7">勾選訂單 → 選「併單」或「到貨先拆單寄」→ 店家確認運費後通知你。</p>
@@ -3744,14 +3800,14 @@ function shipPanel(){
         <div class="ph">${o.items[0]?o.items[0].e:"📦"}</div>
         <div style="flex:1;min-width:0"><div class="sm" style="font-weight:700;color:var(--title)">${o.items[0]?esc(o.items[0].n):esc(o.id)}${o.items.length>1?` 等 ${o.items.length} 項`:""}</div>
           <div class="tiny dim">${o.id}・${esc(o.pickup||"")}</div></div>
-        <span class="pill ${o.st===2?"pine":arr?"gold":"grey"}" style="flex:none">${o.st===2?"已到貨":arr?`到貨 ${arr}/${o.items.length}`:"已報價"}</span></label>`;}).join("")
+        <span class="pill ${o.st===2?"pine":arr?"gold":"grey"}" style="flex:none">${o.st===2?"已到貨":arr?`到貨 ${arr}/${o.items.length}`:o.bought?"已購買":"已報價"}</span></label>`;}).join("")
       :`<p class="sm dim" style="margin:6px 0">目前沒有可以申請的訂單（要「已報價」或「已到貨」）。</p>`}
     ${el.length?`<div class="tiny dim" style="margin-top:6px">已選 <b>${sel.length}</b> 筆</div>
     <div class="shipcards">
       <button class="shipcard merge" aria-disabled="${sel.length<2}" onclick="shipStart('merge')">
         <span style="font-size:20px">⇄</span><b>商品併單</b><span class="tiny dim">勾選的訂單到貨後一起寄，運費只收一次</span><span class="go">選擇併單 →</span></button>
       <button class="shipcard split" aria-disabled="${!one}" onclick="shipStart('split')">
-        <span style="font-size:20px">▢</span><b>到貨先拆單寄出</b><span class="tiny dim">先寄已到貨的商品，其餘繼續等</span><span class="go">選擇拆單 →</span></button>
+        <span style="font-size:20px">▢</span><b>到貨先拆單寄出</b><span class="tiny dim" data-split-hint>${selBought?"商品回台後才能拆單先寄":"先寄已到貨的商品，其餘繼續等"}</span><span class="go">選擇拆單 →</span></button>
     </div>
     <div class="shipnote">拆單額外運費：超商 NT$${nf(FX.cvs)}・宅配 NT$${nf(FX.home)}<br>實際運費由店家確認；併單第一張保留運費，其他待付款的訂單運費歸 0。</div>`:""}
     ${reqs.length?`<div class="h2" style="margin:16px 0 2px">我的寄送申請</div>${reqs.slice(0,S.showAllReq?50:3).map(reqCard).join("")}
@@ -3792,6 +3848,7 @@ function shipStart(kind){
       `<button class="btn primary block" onclick="shipSubmit('merge',null,this)">送出併單申請</button>`);
     return;
   }
+  if(sel.length===1&&sel[0].bought){ toast("商品回台後才能拆單先寄",2400); return; }
   if(sel.length!==1||!canSplit(sel[0])){ toast("請只勾選 1 張「部分商品已到貨」的訂單"); return; }
   const o=sel[0], arr=o.items.filter(i=>i.ist==="已到貨"), pen=o.items.filter(i=>i.ist!=="已到貨");
   openSheet("到貨先拆單寄出",`
@@ -3880,6 +3937,9 @@ async function shipCancel(id){
 /* ---------- 站內通知中心（合約 34～36） ---------- */
 var NOTIF_ICON={wish_auto:"🎯",bought:"🛍️",quoted:"💬",out_of_stock:"😢",transfer_verified:"💰",payment_received:"💰",statement:"🧾",
   payment_reminder:"⏰",ship_request:"📦",shipped:"🚚",arrived:"📬",wish_broadcast:"📣"};
+/* 後端 #71 的新通知：沒帶標題、連結時前台補上（連到那張訂單） */
+var NOTIF_TITLE={bought:"已經在日本買到囉",arrived:"商品已經到台灣囉",shipped:"包裹寄出了"};
+function notifPath(x){ return x.path||(NOTIF_TITLE[x.kind]&&x.order_id?"orders":null); }
 async function openInbox(){
   openSheet("通知",`<div id="inboxBody"><div class="sm dim" style="padding:20px 0;text-align:center">載入中…</div></div>`,
     `<button class="btn quiet block" onclick="inboxReadAll()">全部標為已讀</button>`);
@@ -3900,9 +3960,9 @@ function paintInbox(){
   el.innerHTML=`<p class="tiny dim" style="margin:0 0 4px">${INBOX.unread?`${INBOX.unread} 則未讀`:"都看過了"}</p>`+INBOX.items.map(x=>`
     <button class="inrow ${x.read?"read":""}" data-nid="${esc(x.notif_id)}" onclick="inboxGo('${jsq(x.notif_id)}')">
       <span class="nico" aria-hidden="true">${NOTIF_ICON[x.kind]||"🔔"}${x.read?"":`<span class="dot"></span>`}</span>
-      <span style="flex:1;min-width:0"><b>${esc(x.title||"通知")}</b>
+      <span style="flex:1;min-width:0"><b>${esc(x.title||NOTIF_TITLE[x.kind]||"通知")}</b>
         <span class="sm" style="display:block;color:var(--ink-2);line-height:1.6;margin-top:2px;white-space:pre-line">${esc(x.body||x.text||"")}</span>
-        <span class="tiny dim">${fmtTs(x.created_at)}${x.path?"・點一下查看":""}</span></span></button>`).join("")
+        <span class="tiny dim">${fmtTs(x.created_at)}${notifPath(x)?"・點一下查看":""}</span></span></button>`).join("")
     +(INBOX.next?`<button class="btn quiet block" style="margin-top:10px" onclick="inboxMore()">載入更早的通知</button>`:"");
 }
 function inboxGo(id){
@@ -3911,13 +3971,14 @@ function inboxGo(id){
     x.read=true; INBOX.unread=Math.max(0,(INBOX.unread||0)-1); syncBadge();
     API.inboxRead({notif_ids:[id]}).then(r=>{ if(r&&typeof r.unread==="number"){ INBOX.unread=r.unread; syncBadge(); } }).catch(()=>{ x.read=false; INBOX.unread=(INBOX.unread||0)+1; syncBadge(); paintInbox(); });
   }
-  if(!x.path){ paintInbox(); return; }
+  const path=notifPath(x);
+  if(!path){ paintInbox(); return; }
   closeSheet();
-  if(x.path==="orders"){ S.oFilter="live"; S.oStage=null; if(x.order_id){ S.open.add(x.order_id); const o=DB.orders.find(z=>z.id===x.order_id); if(o&&(o.exception||o.st>=4)) S.oFilter="done"; } go("orders"); }
-  else if(x.path==="stmt"){ S.oFilter="stmt"; S.oStage=null; go("orders"); }
-  else if(x.path==="wish"){ S.wishView="mine"; go("wish"); }
-  else if(x.path==="live"){ go("live"); }
-  else if(x.path==="cart"){ go("cart"); }
+  if(path==="orders"){ S.oFilter="live"; S.oStage=null; if(x.order_id){ S.open.add(x.order_id); const o=DB.orders.find(z=>z.id===x.order_id); if(o&&(o.exception||o.st>=4)) S.oFilter="done"; } go("orders"); }
+  else if(path==="stmt"){ S.oFilter="stmt"; S.oStage=null; go("orders"); }
+  else if(path==="wish"){ S.wishView="mine"; go("wish"); }
+  else if(path==="live"){ go("live"); }
+  else if(path==="cart"){ go("cart"); }
   else go("home");
 }
 async function inboxReadAll(){
@@ -3940,11 +4001,7 @@ async function doStaffJoin(){
       `<button class="btn quiet block" onclick="closeSheet()">知道了</button>`);
   }catch(_){}
 }
-function confirmGot(oid){
-  const o=DB.orders.find(x=>x.id===oid);
-  const prev=o.st; o.st=4; o.log[4]=now(); render(); toast("已回報收到，謝謝！");
-  API.received(oid).catch(()=>{ o.st=prev; render(); });
-}
+/* 12/21：不再請客人按「已收到」。已送達由店主標記，或出貨滿 7 天自動結案；客人端只顯示 */
 
 /* ---------- 對帳單（半月結算 + 回報末五碼） ---------- */
 /* 已報價以上、還沒進對帳單、也還沒付款的訂單（QA F3：後台已單張收款＝已核對的不能再結帳） */
