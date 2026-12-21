@@ -1017,10 +1017,11 @@ function shipStep(sh,st){
 function isHomeShip(o,sp){ return (sp&&sp.carrier==="tcat")||/宅配/.test(o&&o.pickup||""); }
 function carrierLabel(sp){ return sp.carrierName||(sp.carrier&&CARRIER[sp.carrier]?CARRIER[sp.carrier].n:"物流待更新"); }
 const CARRIER_CODE={tcat:"tcat","黑貓":"tcat","7-11":"cvs711",cvs711:"cvs711","全家":"cvsfami",cvsfami:"cvsfami",
-  "萊爾富":"cvshilife",cvshilife:"cvshilife","OK":"cvsok",cvsok:"cvsok",
+  "萊爾富":"cvshilife",cvshilife:"cvshilife",
   /* 綠界 LogisticsSubType */
-  "7-ELEVEN":"cvs711","7-Eleven":"cvs711","711":"cvs711",FAMILY:"cvsfami","FamilyMart":"cvsfami","Hi-Life":"cvshilife",OKMART:"cvsok","OK超商":"cvsok",
-  UNIMART:"cvs711",UNIMARTC2C:"cvs711",FAMI:"cvsfami",FAMIC2C:"cvsfami",HILIFE:"cvshilife",HILIFEC2C:"cvshilife",OKMARTC2C:"cvsok"};
+  "7-ELEVEN":"cvs711","7-Eleven":"cvs711","711":"cvs711",FAMILY:"cvsfami","FamilyMart":"cvsfami","Hi-Life":"cvshilife",
+  UNIMART:"cvs711",UNIMARTC2C:"cvs711",FAMI:"cvsfami",FAMIC2C:"cvsfami",HILIFE:"cvshilife",HILIFEC2C:"cvshilife"};
+/* OK 超商的 C2C 店到店已於 2026-07-01 停止服務（綠界貨態代碼表），不再列入品牌、代碼與查件連結 */
 function fmtTs(iso){ if(!iso) return ""; const d=new Date(iso);
   return `${d.getMonth()+1}/${String(d.getDate()).padStart(2,"0")} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`; }
 function fmtDate(iso){ if(!iso) return ""; const d=new Date(iso); return `${d.getMonth()+1}/${String(d.getDate()).padStart(2,"0")}`; }
@@ -1696,7 +1697,6 @@ var CARRIER = {
   cvs711:{n:"7-11 交貨便",  url:"https://eservice.7-11.com.tw/e-tracking/search.aspx"},
   cvsfami:{n:"全家 好賣+",  url:"https://www.famiport.com.tw/Web_Famiport/page/process.aspx"},
   cvshilife:{n:"萊爾富",    url:"https://www.hilife.com.tw/serviceInfo_search.aspx"},
-  cvsok :{n:"OK 超商",      url:"https://ecservice.okmart.com.tw/Tracking/Search"},
   tcat  :{n:"黑貓宅急便",   url:"https://www.t-cat.com.tw/inquire/trace.aspx"}
 };
 var TRACK_STEP = ["賣家已出貨","國際運送中","抵達台灣・清關","配送中","可取貨／已送達","已完成"];
@@ -2048,7 +2048,7 @@ function doShout(no){
 
 /* ---------- 門市選擇 ---------- */
 /* 正式模式：還沒有超商門市 API，請客人自己查好門市填進來（品牌、名稱、店號選填、地址） */
-const CVS_BRANDS=["7-11","全家","萊爾富","OK"];
+const CVS_BRANDS=["7-11","全家","萊爾富"];
 const CVS_MAP=[["7-11 門市查詢","https://emap.pcsc.com.tw/"],["全家門市查詢","https://www.family.com.tw/Marketing/zh/Map"]];
 function storeForm(){
   const b=CVS_BRANDS.indexOf(DB.me.pickupBrand)>=0?DB.me.pickupBrand:"7-11";
@@ -2058,7 +2058,7 @@ function storeForm(){
     <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px">${CVS_MAP.map(([t,u])=>
       `<a class="btn quiet sm" href="${u}" target="_blank" rel="noopener">${t} ↗</a>`).join("")}</div>
     <div class="field"><label>超商</label>
-      <div class="seg" id="sbrand" style="grid-template-columns:repeat(4,1fr)">${CVS_BRANDS.map(x=>
+      <div class="seg" id="sbrand" style="grid-template-columns:repeat(3,1fr)">${CVS_BRANDS.map(x=>
         `<button type="button" data-v="${x}" class="${x===b?"on":""}" onclick="pickBrand(this)">${x}</button>`).join("")}</div></div>
     <div class="field"><label>門市名稱</label><input id="sn" maxlength="40" value="${esc(DB.me.pickupName||"")}" placeholder="例：板橋文化門市"></div>
     <div class="field"><label>店號（選填）</label><input id="sid" maxlength="10" inputmode="numeric" value="${esc(DB.me.pickupId||"")}" placeholder="例：148326"></div>
@@ -2157,7 +2157,7 @@ function setStore(s){
    ========================================================================= */
 var LOGI={
   key:"logi_ctx", ttl:30*6e4,
-  brands:[["7-11","7-11","#E85B1E"],["全家","全家","#0A8A4A"],["萊爾富","萊爾富","#D7262F"],["OK","OK","#E2252B"]],
+  brands:[["7-11","7-11","#E85B1E"],["全家","全家","#0A8A4A"],["萊爾富","萊爾富","#D7262F"]],   // OK 超商 C2C 已停止服務
   on(){ return SHOP.logistics===true; },
   /* 後台開放的品牌（shop.logistics_brands）：中文名稱或綠界代碼都認得 */
   open(){ const list=SHOP.logiBrands; if(!list) return this.brands;
@@ -2204,7 +2204,7 @@ function mapBrandSheet(ctx){
     <p class="sm" style="margin-top:0;line-height:1.8;color:var(--ink-2)">選超商後會開啟綠界的門市地圖，選好門市會自動回到這裡，<b>剛剛填的資料都會保留</b>。</p>
     ${LOGI.open().length?"":`<div class="alert gold" style="margin-top:0">目前店家沒有開放超商門市選擇，請聯絡店家。</div>`}
     <div class="logibrands">${LOGI.open().map(([v,t,c])=>`<button type="button" class="logibrand" data-brand="${v}" onclick="logiGo('${v}','${ctx}',this)">
-      <span class="lg" style="background:${c}">${t}</span><span>${t==="OK"?"OK 超商":t}</span></button>`).join("")}</div>
+      <span class="lg" style="background:${c}">${t}</span><span>${t}</span></button>`).join("")}</div>
     ${DB.me.pickup?`<p class="tiny dim" style="margin:12px 0 0">目前：${esc(DB.me.pickup)}${DB.me.pickupId?"　#"+esc(DB.me.pickupId):""}</p>`:""}`);
 }
 /* 跳到綠界地圖 */

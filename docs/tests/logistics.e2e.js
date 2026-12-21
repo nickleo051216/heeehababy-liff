@@ -72,11 +72,12 @@ async function run(label, mut, steps) {
   await run('結帳選門市（跳轉）', null, async (page, ST, W, txt) => {
     const r = {};
     await page.evaluate(() => { S.pick = 'cvs'; go('cart'); }); await W(300);
-    r.map_button = await page.isVisible('[data-mapbtn]') && (await txt('[data-logi-store]')).includes('7-11・全家・萊爾富・OK 都可以選');
+    r.map_button = await page.isVisible('[data-mapbtn]') && (await txt('[data-logi-store]')).includes('7-11・全家・萊爾富 都可以選') && !(await txt('[data-logi-store]')).includes('OK');
     await page.locator('[data-logi-store]').screenshot({ path: out + '/l1-before.png' });
     await page.evaluate(() => { S.note = '請包好一點'; S.inv = 'donate'; S.donate = '919'; });
     await page.click('[data-mapbtn]'); await W(300);
-    r.brand_sheet = (await page.$$('#sheet [data-brand]')).length === 4;
+    // OK 超商 C2C 已於 2026-07-01 停止服務：預設只列三家
+    r.brand_sheet = (await page.$$eval('#sheet [data-brand]', a => a.map(x => x.dataset.brand).join(','))) === '7-11,全家,萊爾富';
     await page.screenshot({ path: out + '/l2-brands.png' });
     await Promise.all([page.waitForURL(/fake-ecpay/), page.click('[data-brand="7-11"]')]);
     r.left_to_ecpay = ST.ecpayHits === 1 && ST.ecpayMethod === 'POST' && ST.ecpayBody.includes('LogisticsSubType=UNIMARTC2C') && ST.ecpayBody.includes('IsCollection=N');
@@ -193,7 +194,7 @@ async function run(label, mut, steps) {
     ORD('O-PICK', '已送達', { pickup: '全家 板橋府中店', logistics: { brand: '全家' }, shipments: [{ carrier: '全家店到店', tracking_no: '21880099456', status: 'picked_up', store_name: '全家 板橋府中店', arrived_at: iso(now - 2 * 864e5), picked_up_at: iso(now - 864e5) }] }),
     ORD('O-RET', '已出貨', { logistics: { brand: '萊爾富' }, shipments: [{ carrier: '萊爾富店到店', tracking_no: 'H123', status: 'returned', store_name: '萊爾富 板橋店' }] }),
     ORD('O-NODL', '已出貨', { logistics: { brand: 'UNIMART' }, shipments: [{ carrier: '7-ELEVEN 交貨便', tracking_no: 'N1', status: 'arrived_store', store_name: '7-11 板橋店', pickup_deadline: null }] }),
-    ORD('O-SHIP', '已出貨', { logistics: { brand: 'OK' }, shipments: [{ carrier: 'OK 超商店到店', tracking_no: 'K777', status: 'shipped' }] })]; }, async (page, ST, W, txt) => {
+    ORD('O-SHIP', '已出貨', { logistics: { brand: 'FAMI' }, shipments: [{ carrier: '全家店到店', tracking_no: 'K777', status: 'shipped' }] })]; }, async (page, ST, W, txt) => {
     const r = {};
     await page.evaluate(() => { S.oFilter = 'live'; go('orders'); ['O-ARR', 'O-RET', 'O-SHIP'].forEach(id => { S.open.add(id); S.open.add(id + '-tl'); }); render(); }); await W(300);
     const card = id => page.locator('details.order', { hasText: id }).first();
@@ -215,7 +216,8 @@ async function run(label, mut, steps) {
     await page.evaluate(() => closeSheet());
     r.ret_notice = (await card('O-RET').textContent()).includes('包裹已退回');
     r.ship_step3 = await card('O-SHIP').evaluate(d => d.querySelector('[data-cvsflow]').dataset.step === '3' && d.textContent.includes('已寄出，到門市時會通知你') && d.textContent.includes('K777'));
-    r.ship_track_ok = (await card('O-SHIP').locator('[data-trackurl]').first().getAttribute('href')).includes('okmart');
+    r.ship_track_ok = (await card('O-SHIP').locator('[data-trackurl]').first().getAttribute('href')).includes('famiport');
+    r.no_ok_carrier = await page.evaluate(() => !CARRIER.cvsok && !CARRIER_CODE.OK && !CARRIER_CODE.OKMARTC2C && CVS_BRANDS.indexOf('OK') < 0);
     await page.evaluate(() => { S.oFilter = 'done'; render(); S.open.add('O-PICK'); S.open.add('O-PICK-tl'); render(); }); await W(300);
     r.picked = await card('O-PICK').evaluate(d => d.querySelector('[data-tag="picked"]') && d.querySelector('[data-cvsflow]').dataset.step === '5' && d.textContent.includes('已取件，謝謝你'));
     await page.evaluate(() => go('home')); await W(300);
