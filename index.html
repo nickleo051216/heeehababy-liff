@@ -3434,6 +3434,15 @@ function pendSection(){
       ${C.length>5?`<div class="tiny dim" style="padding-top:6px">還有 ${C.length-5} 項，去購物車看全部</div>`:""}</div>
     <button class="btn primary block" style="margin-top:10px" onclick="go('cart')">去結帳</button></section>`;
 }
+/* 「現在就結帳」：店家已報價、還沒進對帳單的訂單，在進行中分頁也能直接開對帳單付款 */
+function earlyCard(){
+  const os=unbilledOrders(); if(!os.length) return "";
+  const sum=os.reduce((a,o)=>a+o.total,0);
+  return `<section class="alert gold" id="earlyCard" style="margin:0 0 14px">
+    <b>店家已報價 ${os.length} 筆・NT$${nf(sum)}，可以現在結帳付款</b>
+    <div class="tiny" style="margin-top:3px;line-height:1.6">不想等結算日，可以先開一張對帳單付款。</div>
+    <button class="btn primary block" style="margin-top:9px" onclick="earlyAsk()">現在就結帳</button></section>`;
+}
 function vOrders(){
   const live=DB.orders.filter(o=>!o.exception&&o.st<4), done=DB.orders.filter(o=>o.exception||o.st>=4);
   const pq=pendQty();
@@ -3442,6 +3451,7 @@ function vOrders(){
   if(stage) rows=rows.filter(stage.f);
   return `<div class="wrap">
     ${pendSection()}
+    ${S.oFilter==="live"?earlyCard():""}
     ${freeCard()}
     ${pageHead("YOUR LITTLE PARCELS","可愛，走到哪了？","訂單、對帳單、取貨進度都在這裡")}
     <button class="btn quiet block" style="margin-bottom:10px" onclick="scanPickup()">
@@ -3482,6 +3492,9 @@ function orderCard(o){
         <div class="tiny ${o.pay==="已核對"?"dim":""}" style="${o.pay==="已核對"?"":"color:var(--beni);font-weight:700"}">${o.pay}</div></div>
     </div></summary>
     <div class="obody">
+      ${!o.exception&&o.st>=1&&!o.stmt?`<div class="row" style="margin:2px 0 8px;gap:10px;align-items:center" data-early="${esc(o.id)}">
+        <button class="btn soft sm" onclick="earlyAsk()">結帳付款</button>
+        <span class="tiny dim" style="flex:1;line-height:1.5">會把 ${unbilledOrders().length} 筆未結算的訂單一起開成一張對帳單</span></div>`:""}
       ${o.exception==="缺貨"?`<div class="alert beni"><b>這張訂單的商品現場缺貨</b><br>缺貨品項不列入對帳單，不會向你收費。有疑問可從「我的 → 轉接客服」詢問小幫手。</div>`
         :o.exception==="已取消"?`<div class="alert beni"><b>這張訂單已取消</b><br>不會列入對帳單。</div>`:""}
       ${!o.exception&&o.st===0?`<div class="alert gold"><b>小幫手確認中</b><br>現場確認商品與價格後會回報，確認後才會計入對帳單。</div>`:""}
@@ -3756,8 +3769,9 @@ function confirmGot(oid){
 }
 
 /* ---------- 對帳單（半月結算 + 回報末五碼） ---------- */
+function unbilledOrders(){ return DB.orders.filter(o=>!o.exception&&o.st>=1&&!o.stmt); }
 function vStmt(){
-  const unbilled=DB.orders.filter(o=>!o.stmt&&o.st>=1);
+  const unbilled=unbilledOrders();
   const sum=unbilled.reduce((a,o)=>a+o.total,0);
   return `
     <div class="stmthead">${mascot("squirrel","🐿️",48)}<div><b>對帳單</b>
@@ -3900,7 +3914,7 @@ async function doPay(sid){
 }
 /* 提前結帳（合約 41）：已報價以上、還沒進對帳單的訂單現在就開一張 */
 function earlyAsk(){
-  const os=DB.orders.filter(o=>!o.stmt&&o.st>=1&&!o.exception), sum=os.reduce((a,o)=>a+o.total,0);
+  const os=unbilledOrders(), sum=os.reduce((a,o)=>a+o.total,0);
   openSheet("提前結帳",`<div class="alert gold" style="margin-top:0">會把 <b>${os.length}</b> 筆訂單（NT$${nf(sum)}）現在就開成一張對帳單。</div>
     <p class="sm" style="line-height:1.8">開出來後一樣會收到對帳單通知，${hasPayDays()?`請在 ${SHOP.payDeadlineDays} 天內付款，超過會提醒你一次。`:"請盡快完成付款。"}</p>`,
     `<button class="btn primary block" onclick="doEarly(this)">開對帳單</button>`);
@@ -3912,8 +3926,10 @@ async function doEarly(btn){
     DB.stmts=[t].concat(DB.stmts.filter(x=>x.id!==t.id));
     if(CFG.mock) t.orders.forEach(oid=>{ const o=DB.orders.find(x=>x.id===oid); if(o) o.stmt=t.id; });
     else { try{ DB.orders=(await API.orderList()).map(M.order); }catch(_){} }
-    closeSheet(); S.oFilter="stmt"; render(); toast(`已開出對帳單 ${t.id}`,2600);
-  }catch(e){ if(e&&e.code==="NOTHING_TO_BILL") closeSheet(); }
+    closeSheet(); render(); toast(`已開出對帳單 ${t.id}，選好付款方式就能付款`,2600);
+    payStmtView(t.id);                       // 直接到付款畫面，不用再自己切到對帳單分頁
+  }catch(e){ if(e&&e.code==="NOTHING_TO_BILL"){ closeSheet();   // call() 已顯示原因，留在原地
+      if(!CFG.mock){ try{ DB.orders=(await req("/orders/list",{retry:0})).map(M.order); render(); }catch(_){} } } }
   });
 }
 /* 對帳單部分更新：回應裡有的欄位才蓋，沒有的（例如 order_ids、total_amount）保留原本的 */
