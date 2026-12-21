@@ -813,7 +813,7 @@ function shipFee(pick,sub){ const t=SHIP_FREE[pick]; return t!=null&&sub>=t?0:FX
 function freeGap(pick,sub){ const t=SHIP_FREE[pick]; return t!=null&&sub<t?t-sub:0; }
 /* 購物車免運進度（我的訂單頁頂部）：可合寄商品 = 購物車裡已確認、已有價格的品項；
    用購物車顯示的單價（已含折扣）× 數量估算。門檻來自後端 home.shop.ship_free，沒設定的方式不顯示 */
-function freeBase(){ return S.cart.filter(l=>l.st!=="pending"&&l.p).reduce((a,l)=>a+l.p*l.q,0); }
+function freeBase(){ return checkoutLines().filter(l=>l.p).reduce((a,l)=>a+l.p*l.q,0); }
 function freeCard(){
   const rows=[["cvs","台灣超商免運"],["home","台灣宅配免運"]].filter(([k])=>SHIP_FREE[k]!=null&&SHIP_FREE[k]>0);
   if(!rows.length) return "";
@@ -2174,8 +2174,8 @@ function setPick(v){S.pick=v;render();}
 function setInv(v){S.inv=v;render();}
 async function reviewOrder(){
   await freshHome();                 // 運費、免運門檻、匯款資訊以店家最新設定為準
-  const C=S.cart.filter(l=>l.st!=="pending");
-  if(!C.length){ toast("請先確認購物車裡的品項"); return; }
+  const C=checkoutLines();
+  if(!C.length){ toast(S.cart.some(l=>l.cancel==="requested")?"取消審核中的品項暫時不能結帳":"請先確認購物車裡的品項"); return; }
   const pp=pickupProblem(); if(pp) return fixPickup(pp);
   if(S.inv==="carrier"&&!carrierOk(DB.me.carrier)){ toast(DB.me.carrier?"發票載具格式不正確":"請先設定發票載具，或改選捐贈／統編",2600); return editCarrier(!!DB.me.carrier); }
   if(S.inv==="tax"&&!/^\d{8}$/.test(S.taxId)){toast("統一編號需為 8 碼數字");return;}
@@ -2209,6 +2209,13 @@ function reviewSheet(C,sums,changedMsg){
       送出後由小幫手現場確認，確認後計入${stmtDaysText()?stmtDaysText()+"的":"下一張"}對帳單。</p>`,
     `<button class="btn primary block" onclick="checkout(this)">${changedMsg?"用新金額送出":"確認送出"}・NT$${nf(sums.total)}</button>`);
 }
+/* 409 CANCEL_PENDING：結帳裡有品項正在申請取消。把那幾筆標成取消審核中，回購物車 */
+function cancelPending(e){
+  const d=e&&e.data&&e.data.details||{};
+  const ids=[].concat(d.cart_ids||[],(d.items||[]).map(x=>x.cart_id)).filter(Boolean);
+  S.cart.forEach(l=>{ if(l.cid&&ids.indexOf(l.cid)>=0) l.cancel="requested"; });
+  closeSheet(); go("cart"); refreshCart();
+}
 /* 409 PRICE_CHANGED：用後端算的單價更新購物車，重畫確認視窗 */
 function priceChanged(C,e){
   const d=e&&e.data&&e.data.details||{};
@@ -2223,7 +2230,7 @@ function priceChanged(C,e){
   reviewSheet(C,{sub,ship,total},e.message||"店家剛更新了價格或運費");
 }
 function checkout(btn){
-  const C=S.cart.filter(l=>l.st!=="pending");
+  const C=checkoutLines();
   if(!C.length)return;
   if(!CFG.mock) return checkoutLive(C,btn);
   if(LOCK.has("checkout")) return;
@@ -2269,6 +2276,8 @@ async function checkoutLive(C,btn){
   }catch(e){
     /* call() 已提示原因，購物車保持原樣；金額變了就用新金額重畫確認視窗 */
     if(e&&e.code==="PRICE_CHANGED") priceChanged(C,e);
+    else if(e&&e.code==="CANCEL_PENDING") cancelPending(e);
+    else if(e&&e.code==="OCR_PENDING"){ closeSheet(); refreshCart(); go("cart"); }
     else if(handleInfoErr(e,S.pick)) closeSheet();
   }
   });
@@ -2848,7 +2857,7 @@ function bcCard(it){
 function orderPhoto(){
   openSheet("拍照下單",`
     <p class="sm" style="color:var(--ink-2);margin-top:0;line-height:1.8">
-      拍商品本體或價格標籤都可以。系統會辨識品名與日幣「税込価格」，再對照價目表換算台幣售價。</p>
+      拍商品本體或價格標籤都可以。系統會辨識品名與價格（台幣標價或日幣税込價），讀不到就由小幫手現場報價。</p>
     <label class="drop" style="display:block;cursor:pointer;margin-top:12px">
       <b>選擇商品照片</b><div class="tiny dim">一張照片可辨識多件商品<br>JPG／PNG／HEIC・單張 10MB 以內</div>
       <input type="file" accept="image/*" style="display:none" onchange="onOrderPhoto(event)"></label>
@@ -2954,14 +2963,25 @@ function takeCartResp(l,r){
 }
 function confirmLine(k){
   const l=S.cart.find(x=>x.k===k); if(!l)return;
+  if(ocrBusy(l)){ toast("照片還在辨識，辨識完成後才能確認",2400); return; }
   l.st="confirmed"; if(CFG.mock) l.locked=true; syncBadge(); render(); toast("已確認，送小幫手採買");
-  if(l.cid) API.cartConfirm([l.cid]).then(()=>refreshCart()).catch(()=>{ l.st="pending"; l.locked=false; render(); });
+  if(l.cid) API.cartConfirm([l.cid]).then(r=>{ skippedToast(r); refreshCart(); })
+    .catch(e=>{ l.st="pending"; l.locked=false; render(); if(e&&e.code==="OCR_PENDING") refreshCart(); });
 }
+/* 全部確認：辨識中的照片先跳過，等辨識完再確認 */
 function confirmAll(){
-  const done=S.cart.filter(l=>l.st==="pending"); done.forEach(l=>{ l.st="confirmed"; if(CFG.mock) l.locked=true; });
-  render(); toast(`已確認 ${done.length} 筆`);
+  const pend=S.cart.filter(l=>l.st==="pending"), done=pend.filter(l=>!ocrBusy(l)), wait=pend.length-done.length;
+  if(!done.length){ toast("照片都還在辨識，辨識完成後才能確認",2400); return; }
+  done.forEach(l=>{ l.st="confirmed"; if(CFG.mock) l.locked=true; });
+  render(); toast(`已確認 ${done.length} 筆${wait?`，${wait} 筆辨識中稍後再確認`:""}`,2400);
   const ids=done.map(l=>l.cid).filter(Boolean);
-  if(ids.length) API.cartConfirm(ids).then(()=>refreshCart()).catch(()=>{ done.forEach(l=>{ l.st="pending"; l.locked=false; }); render(); });
+  if(ids.length) API.cartConfirm(ids).then(r=>{ skippedToast(r); refreshCart(); })
+    .catch(e=>{ done.forEach(l=>{ l.st="pending"; l.locked=false; }); render(); if(e&&e.code==="OCR_PENDING") refreshCart(); });
+}
+/* 後端確認時跳過的品項（例如還在辨識）：skipped 可能是數字或陣列 */
+function skippedToast(r){
+  const sk=r&&r.skipped; const n=Array.isArray(sk)?sk.length:(typeof sk==="number"?sk:0);
+  if(n) toast(`有 ${n} 筆還在辨識，這次先沒確認，辨識完成後再按確認`,2800);
 }
 function editLine(k){
   const l=S.cart.find(x=>x.k===k); if(!l)return;
@@ -2996,7 +3016,7 @@ function pageHead(eyebrow,title,sub){
 function vCart(){
   if(!S.cart.length)return blank("🛒","購物車還是空的","拍照、打字、喊單、許願，四種方式都會集中到這裡。","回到下單","home");
   const pend=S.cart.filter(l=>l.st==="pending"), conf=S.cart.filter(l=>l.st!=="pending");
-  const sub=conf.reduce((a,l)=>a+(l.p||0)*l.q,0);
+  const sub=checkoutLines().reduce((a,l)=>a+(l.p||0)*l.q,0);
   const ship=shipFee(S.pick,sub), gap=freeGap(S.pick,sub);
   const noPrice=conf.filter(l=>!l.p).length;
   return `<div class="wrap"><div class="cg"><div class="cg-main">
@@ -3009,7 +3029,8 @@ function vCart(){
       <div class="alert gold"><b>${pend.length} 筆待你確認</b><br>確認後才會送給小幫手採買。</div>
       <div style="height:10px"></div>
       ${pend.map(cartLine).join("")}
-      <button class="btn primary block" style="margin:2px 0 18px" onclick="confirmAll()">全部確認（${pend.length} 筆）</button>`:""}
+      ${(()=>{ const m=pend.filter(ocrBusy).length, n=pend.length-m;
+        return `<button class="btn primary block" id="confirmAllBtn" style="margin:2px 0 18px" ${n?"":"disabled"} onclick="confirmAll()">全部確認（${n} 筆${m?`，${m} 筆辨識中稍後`:""}）</button>`; })()}`:""}
     ${conf.length?`<div class="h2" style="margin-top:4px">已確認 <span class="dim tiny" style="font-weight:400">${conf.length} 筆</span></div>
       ${conf.map(cartLine).join("")}`:""}
     ${!conf.length?`<p class="tiny dim" style="text-align:center;margin:16px 0">先確認上面的品項，才能送出訂單。</p>
@@ -3069,6 +3090,13 @@ function lineTitle(l){
 }
 /* v1.8.1（後端 #52）：拍照下單照 ocr_status／ocr_message 顯示，不自己寫死「辨識中」 */
 const SHOP_QUOTED_NOTE="店家報價：請確認後結帳";
+/* 照片還在 AI 辨識中（就是畫面顯示「AI 辨識中」的那個條件）：辨識完才能確認，不然會卡住 */
+function ocrBusy(l){
+  if(!l||l.src!=="image"||l.p||l.note===SHOP_QUOTED_NOTE) return false;
+  return l.ocrStatus?l.ocrStatus==="pending":l.ocrDone===false;
+}
+/* 要結帳的品項：已確認，而且沒有在申請取消 */
+function checkoutLines(){ return S.cart.filter(l=>l.st!=="pending"&&l.cancel!=="requested"); }
 function lineNote(l){
   if(l.src!=="image") return l.note;
   if(l.ocrStatus){
@@ -3116,11 +3144,14 @@ function cartLine(l){
         <span class="pill lockpill" style="padding:1px 8px;font-size:10.5px">🔒 已送採買</span>
         ${l.cancel==="requested"?`<span class="pill gold" data-cancel="requested">取消申請審核中</span>`
           :l.cancel==="rejected"?`<span class="pill beni" data-cancel="rejected">店家未同意取消</span>`
-          :`<button class="linkred" data-cancel="none" onclick="cancelAsk('${jsq(l.k)}')">申請取消</button>`}</div>`
+          :`<button class="linkred" data-cancel="none" onclick="cancelAsk('${jsq(l.k)}')">申請取消</button>`}</div>
+        ${l.cancel==="requested"?`<div class="tiny" style="color:var(--beni);font-weight:700;margin-top:4px">取消審核中，暫不能結帳</div>`:""}`
       :`<div class="row" style="margin-top:7px;gap:14px">
-        ${l.st==="pending"?`<button class="link" onclick="confirmLine('${l.k}')">確認</button>`:""}
+        ${l.st==="pending"?(ocrBusy(l)?`<button class="link" disabled data-ocr-lock="1" style="color:var(--ink-3);opacity:.55;cursor:not-allowed;white-space:nowrap">確認</button>`
+          :`<button class="link" onclick="confirmLine('${l.k}')">確認</button>`):""}
         <button class="link" style="color:var(--ink-2)" onclick="editLine('${l.k}')">修改</button>
-        <button class="linkred" onclick="rmK('${l.k}')">移除</button></div>`}
+        <button class="linkred" onclick="rmK('${l.k}')">移除</button></div>
+      ${l.st==="pending"&&ocrBusy(l)?`<div class="tiny dim" style="margin-top:4px">辨識完成後才能確認</div>`:""}`}
     </div></div>`;
 }
 
