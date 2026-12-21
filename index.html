@@ -3515,7 +3515,7 @@ function orderCard(o){
         <div class="tiny ${o.pay==="已核對"?"dim":""}" style="${o.pay==="已核對"?"":"color:var(--beni);font-weight:700"}">${o.pay}</div></div>
     </div></summary>
     <div class="obody">
-      ${!o.exception&&o.st>=1&&!o.stmt?`<div class="row" style="margin:2px 0 8px;gap:10px;align-items:center" data-early="${esc(o.id)}">
+      ${!o.exception&&o.st>=1&&!o.stmt&&!(o.st===1&&!o.bought)?`<div class="row" style="margin:2px 0 8px;gap:10px;align-items:center" data-early="${esc(o.id)}">
         <button class="btn soft sm" onclick="earlyAsk()">結帳付款</button>
         <span class="tiny dim" style="flex:1;line-height:1.5">會把 ${unbilledOrders().length} 筆未結算的訂單一起開成一張對帳單</span></div>`:""}
       ${o.exception==="缺貨"?`<div class="alert beni"><b>這張訂單的商品現場缺貨</b><br>缺貨品項不列入對帳單，不會向你收費。有疑問可從「我的 → 轉接客服」詢問小幫手。</div>`
@@ -3566,7 +3566,8 @@ function orderCard(o){
     </div></details>`;
 }
 
-/* 五段進度：已完成、目前用主色；還沒走到的灰色小圓點＋灰字 */
+/* 五段進度：已完成、目前用主色；還沒走到的灰色小圓點＋灰字
+   已報價還沒買到的訂單，「現在就結帳」放在時間軸上；訂單卡上方的「結帳付款」只給已買到、已到貨等還沒結算的訂單，避免同一張卡有兩顆按鈕 */
 function progress5(o){
   const cur=step5(o), at=[o.log[0],o.log.b,o.log[2],o.log[3],o.log[4]];
   const quoted=o.st===1&&!o.bought&&!o.exception;
