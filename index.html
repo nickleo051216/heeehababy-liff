@@ -783,15 +783,23 @@ function upInfo(kind,f,name){
 var PAYWAY = {
   credit :{t:"信用卡",      e:"💳", d:"一次付清，刷卡後立即完成",       fee:"", flow:"redirect"},
   atm    :{t:"ATM 虛擬帳號", e:"🏧", d:"取得專屬帳號，臨櫃或網銀轉帳",   fee:"", flow:"vacc"},
-  bank   :{t:"銀行轉帳",     e:"🏦", d:"轉帳後回報後五碼，人工核對",     fee:"", flow:"manual"}
+  bank   :{t:"銀行轉帳",     e:"🏦", d:"轉帳後回報後五碼，店家核對後會通知你", fee:"", flow:"manual"}
 };
 /* 目前開放的付款方式。ATM 虛擬帳號要由綠界配號，後端還沒串（合約待確認 #4），
    正式模式先不顯示，免得客人選了才被改成轉帳；開通後拿掉這個條件即可 */
 /* 後端 home.shop.payways_enabled（例 ["bank"]、["bank","credit"]）有給就只顯示裡面的；舊後端沒給照舊 */
+/* QA F7：[]＝店家一種都沒開（例如綠界審核中、收款帳號沒填），不能當成舊後端；只有 undefined／null 才是舊後端 */
 function payways(){
-  if(Array.isArray(SHOP.payways)&&SHOP.payways.length) return Object.entries(PAYWAY).filter(([k])=>SHOP.payways.indexOf(k)>=0);
+  if(Array.isArray(SHOP.payways)) return Object.entries(PAYWAY).filter(([k])=>SHOP.payways.indexOf(k)>=0);
   return Object.entries(PAYWAY).filter(([k])=>CFG.mock||k!=="atm");
 }
+function payNone(){ return !payways().length; }
+function payNoneBox(){
+  return `<div class="alert gold" id="payNone" style="margin-top:10px"><b>目前店家尚未開放線上付款</b><br>請聯絡店家，小幫手會告訴你付款方式。
+    <a class="btn quiet sm" style="margin-top:8px;display:inline-block" href="${OA_URL}" target="_blank" rel="noopener">聯絡店家（LINE 官方帳號）</a></div>`;
+}
+/* 對帳單卡片上的「支援○○」依店家實際開放的方式 */
+function paywaysText(){ const w=payways(); return w.length?"支援"+w.map(([,x])=>x.t).join("、"):""; }
 function payOk(k){ return payways().some(([x])=>x===k); }
 function payFirst(){ const w=payways(); return w.length?w[0][0]:"bank"; }
 /* 電子發票：還沒串綠界（後端 integration_status=not_connected），由店家另行開立。
@@ -983,13 +991,23 @@ var API={
 
 /* ---- 合約資料 → 畫面資料 ---- */
 const ICON={broadcast:"📣",image:"🖼️",text:"✏️",wish:"⭐",reorder:"🔁"};
+/* 貨態步驟（TRACK_STEP 的索引）：後端有給就用；否則依訂單狀態推（已出貨＝配送中、已送達＝已送達），不再寫死 4 */
+function shipStep(sh,st){
+  if(typeof sh.step==="number") return sh.step;
+  const m={shipped:3,in_transit:3,delivering:3,arrived:4,arrived_store:4,delivered:4,picked_up:5,completed:5,"已出貨":3,"配送中":3,"已到店":4,"已送達":4,"已取貨":5};
+  if(sh.status&&m[sh.status]!=null) return m[sh.status];
+  return st>=4?4:3;
+}
+/* 宅配不顯示「到店取件」提醒 */
+function isHomeShip(o,sp){ return (sp&&sp.carrier==="tcat")||/宅配/.test(o&&o.pickup||""); }
+function carrierLabel(sp){ return sp.carrier&&CARRIER[sp.carrier]?CARRIER[sp.carrier].n:(sp.carrierName||"物流待更新"); }
 const CARRIER_CODE={tcat:"tcat","黑貓":"tcat","7-11":"cvs711",cvs711:"cvs711","全家":"cvsfami",cvsfami:"cvsfami"};
 function fmtTs(iso){ if(!iso) return ""; const d=new Date(iso);
   return `${d.getMonth()+1}/${String(d.getDate()).padStart(2,"0")} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`; }
 function fmtDate(iso){ if(!iso) return ""; const d=new Date(iso); return `${d.getMonth()+1}/${String(d.getDate()).padStart(2,"0")}`; }
 function fmtDue(iso){ return iso?fmtTs(iso)+" 前":"期限內"; }
 var M={
-  batch:(b)=>({code:b.batch,name:b.name,region:b.region||"",closeAt:new Date(b.close_at),
+  batch:(b)=>({code:b.batch,name:b.name,region:b.region||"",closeAt:b.close_at?new Date(b.close_at):null,
     buyAt:b.buy_at||"",backAt:b.back_at||"",shipAt:b.ship_at||"",joined:b.joined||0,stage:typeof b.stage==="number"?b.stage:null}),
   /* v1.6：照上架日期分組（listed_at，舊後端沒有時退回截止日）；images 最多 4 張；sizes 為 null 表示不用選 */
   bc:(b)=>{ const closed=b.deadline_at?new Date(b.deadline_at)<=new Date():(!b.open&&b.remaining>0);
@@ -1024,7 +1042,8 @@ var M={
       items:(o.items||[]).map(i=>({id:i.item_id||null,n:i.name,img:i.image_url||null,q:i.qty,p:i.unit_price_twd||0,jpy:i.jpy_taxed||0,e:ICON[i.source]||"🛍️",ist:i.item_status,src:i.source,size:i.size||null})),
       total:o.total_twd,ship:o.ship_fee_twd||0,pickup:o.pickup||"",pickupAddr:o.pickup_addr||"",recipient:o.recipient_name||"",inv:o.invoice||"",note:o.note||"",log,
       splits:(o.shipments||[]).length?o.shipments.map((sh,i,a)=>({no:a.length>1?`子單 ${i+1}／${a.length}`:"單批出貨",items:"全部品項",
-        carrier:CARRIER_CODE[sh.carrier]||"cvs711",no2:sh.tracking_no,eta:sh.eta||"",step:4,trace:[]})):null}; },
+        carrier:CARRIER_CODE[sh.carrier]||null,carrierName:sh.carrier&&!CARRIER_CODE[sh.carrier]?String(sh.carrier):"",
+        no2:sh.tracking_no,eta:sh.eta||"",step:shipStep(sh,st),trace:[]})):null}; },
   stmt:(t)=>({id:t.statement_id,orders:t.order_ids||[],total:t.total_amount,pay:t.payment_status,last5:t.last_five_matched,
     proof:!!t.has_transfer_proof,reportedAt:t.transfer_reported_at?fmtTs(t.transfer_reported_at):"",
     at:fmtTs(t.created_at),paidAt:fmtTs(t.paid_at),payway:t.payway,
@@ -1403,7 +1422,7 @@ function routeDeepLink(){
    3. 都不行才複製文字。 */
 function tripShareUrl(){ return "https://liff.line.me/"+CFG.liffId; }
 function tripFlex(){
-  const left=tripLeftTxt(), closed=left==="已截止";
+  const left=tripLeftTxt(), closed=tripClosed();
   return { type:"flex", altText:`【${TRIP.name}】現場採買中，一起跟團`,
     contents:{ type:"bubble", size:"kilo",
       header:{ type:"box", layout:"vertical", backgroundColor:"#15564F", paddingAll:"16px", contents:[
@@ -1413,7 +1432,7 @@ function tripFlex(){
       body:{ type:"box", layout:"vertical", spacing:"sm", paddingAll:"16px", contents:[
         { type:"box", layout:"baseline", contents:[
           { type:"text", text:"收單", size:"sm", color:"#8B9C93", flex:2 },
-          { type:"text", text:closed?"已截止":"剩 "+left, size:"sm", color:closed?"#8B9C93":"#A8123C", weight:"bold", flex:5 } ] },
+          { type:"text", text:closed?"已截止":left?"剩 "+left:"開放中", size:"sm", color:closed?"#8B9C93":"#A8123C", weight:"bold", flex:5 } ] },
         { type:"box", layout:"baseline", contents:[
           { type:"text", text:"採買", size:"sm", color:"#8B9C93", flex:2 },
           { type:"text", text:TRIP.buyAt||"—", size:"sm", color:"#172A22", flex:5 } ] },
@@ -1423,7 +1442,7 @@ function tripFlex(){
           action:{ type:"uri", label:closed?"看看下一團":"我要跟團", uri:tripShareUrl() } } ] } } };
 }
 async function shareTrip(){
-  const text=`【${TRIP.name}】${TRIP.region} 現場採買中\n收單剩 ${tripLeftTxt()}，一起跟團 👇`;
+  const text=`【${TRIP.name}】${TRIP.region} 現場採買中\n${tripClosed()?"本團已截止，下一團開放時會通知":tripLeftTxt()?"收單剩 "+tripLeftTxt():"開放跟團中"}，一起跟團 👇`;
   let pick=false;
   try{ pick = !CFG.mock && ENV.sdk && liff.isApiAvailable("shareTargetPicker"); }catch(_){}
   if(pick){
@@ -1904,7 +1923,7 @@ async function shoutSend(it,no,n,size){
   let take, left;
   try{
     var r=await API.shout(no,n,size);
-    take=r.granted; left=r.remaining;
+    take=r.granted; left=r.remaining; var rankSrv=typeof r.rank==="number"?r.rank:null;
   }catch(e){
     if(e.code==="SOLD_OUT"){ it.left=0; render(); return waitlist(no); }
     if(e.code==="DEADLINE_PASSED"){ it.deadline="已截止"; it.closed=true; render(); return; }
@@ -1922,8 +1941,8 @@ async function shoutSend(it,no,n,size){
                     max:take+it.left,conf:"high",st:"confirmed",note:it.note||"",size:size||null});
   S.cart.filter(x=>x.src==="broadcast"&&x.ref===no).forEach(x=>{ x.max=x.q+it.left; });   // 各尺寸共用餘量
   syncBadge(true);
-  const rank=it.qty-it.left;
-  toast(take<n?`只剩 ${take} 份，已幫你喊到 ${take} 份`:`喊到了！你是第 ${rank} 位・${it.left?"還剩 "+it.left+" 份":"已搶完"}`,2400);
+  /* QA F9：名次以後端的 rank 為準；舊後端沒有 rank 時不講名次（qty-left 算的是「份數」不是「人數」） */
+  toast(take<n?`只剩 ${take} 份，已幫你喊到 ${take} 份`:`喊到了！${rankSrv?`你是第 ${rankSrv} 位・`:""}${it.left?"還剩 "+it.left+" 份":"已搶完"}`,2400);
   echoToChat(`✅ 已喊單　${it.n}${size?"（"+size+"）":""} ×${take}　NT$${nf(it.p*take)}`);
 }
 function shoutAck(no,n){
@@ -2104,14 +2123,25 @@ function pickupProblem(type){
   if(type==="cvs") return hasStore()?null:"cvs";
   return Object.keys(homeErrors()).length?"home":null;
 }
-function fixPickup(type){
-  if(type==="cvs"){ toast("還沒設定取貨門市，請先設定",2400); pickStore(); }
-  else { toast("宅配需要收件人、手機和地址",2400); editAddr(true); }
+function fixPickup(type,srv){
+  if(type==="cvs"){ toast(srv&&srv.msg||"還沒設定取貨門市，請先設定",2400); pickStore(); }
+  else { if(!srv) toast("宅配需要收件人、手機和地址",2400); editAddr(true,srv); }
+}
+/* 後端 PICKUP_INCOMPLETE 的 details.missing → 收件地址表單的欄位（QA F1：不可以靜默跳回表單） */
+var MISSING_FIELD={recipient_name:"an",recipient:"an",name:"an",phone:"ap",mobile:"ap",home_addr:"ad",address:"ad",addr:"ad"};
+var MISSING_TEXT={an:"請填收件人",ap:"請填手機（09 開頭的 10 碼數字）",ad:"請填收件地址"};
+function pickupMissing(e){
+  const d=e&&e.data&&e.data.details||{}, m=[].concat(d.missing||d.fields||[]).map(String);
+  const errs={}; m.forEach(k=>{ const id=MISSING_FIELD[k]; if(id) errs[id]=MISSING_TEXT[id]; });
+  const store=m.some(k=>/store|cvs|pickup_store/.test(k));
+  return {errs,store,msg:e&&e.message||"",raw:m};
 }
 /* 後端回 PICKUP_INCOMPLETE／INVOICE_INCOMPLETE 時，帶客人去補資料 */
 function handleInfoErr(e,type){
   if(!e) return false;
-  if(e.code==="PICKUP_INCOMPLETE"){ setTimeout(()=>fixPickup(type||S.pick),1200); return true; }
+  if(e.code==="PICKUP_INCOMPLETE"){
+    const srv=pickupMissing(e), t=srv.store?"cvs":Object.keys(srv.errs).length?"home":(type||S.pick);
+    setTimeout(()=>fixPickup(t,srv),1200); return true; }
   if(e.code==="INVOICE_INCOMPLETE"){ toast("發票載具格式不正確",2600); setTimeout(()=>editCarrier(true),1200); return true; }
   return false;
 }
@@ -2119,18 +2149,29 @@ function handleInfoErr(e,type){
 /* ---------- 資料編輯 ---------- */
 /* 收件人：存在 recipient_name（≤30 字），沒填就用 LINE 名稱，不會再改到顯示名稱 */
 function recipientName(){ return DB.me.recipient||DB.me.name||""; }
-function editAddr(showErr){
+function editAddr(showErr,srv){
   openSheet("收件地址",
    `<div class="field"><label>收件人</label><input id="an" maxlength="30" value="${esc(DB.me.recipient||"")}" placeholder="${esc(DB.me.name||"請填收件人")}${DB.me.name?"（沒填就用 LINE 名稱）":""}">
       <div class="tiny dim" style="margin-top:4px">寄件單上的名字，跟 LINE 名稱不同才需要填</div></div>
     <div class="field"><label>手機</label><input id="ap" value="${esc(DB.me.phone)}" inputmode="tel" maxlength="12" placeholder="0912345678"></div>
     <div class="field"><label>地址</label><textarea id="ad" placeholder="例：台北市大安區忠孝東路四段 1 號 5 樓">${esc(DB.me.addr)}</textarea></div>`,
    `<button class="btn primary block" onclick="saveAddr(this)">儲存</button>`);
-  if(showErr) addrErrs();
+  if(showErr) addrErrs(srv);
 }
-function addrErrs(){
+function addrErrs(srv){
   const n=$("#an").value.trim(), e=homeErrors({n:n||DB.me.name,p:$("#ap").value,a:$("#ad").value});
-  fieldErrs({an:e.n||"",ap:e.p||"",ad:e.a||""});
+  const se=srv&&srv.errs||{};
+  fieldErrs({an:e.n||se.an||"",ap:e.p||se.ap||"",ad:e.a||se.ad||""});
+  // 後端說缺、但對不到欄位（或前台看起來都有填）時，把後端的原因寫在表單最上面，不要讓客人卡住不知道為什麼
+  const box=$("#sheet .shbody")||$("#sheet");
+  if(srv&&box&&!box.querySelector("#addrSrvErr")){
+    const fields=Object.keys(se).length, local=Object.keys(e).length;
+    if(!fields||!local){
+      const d=document.createElement("div"); d.id="addrSrvErr"; d.className="alert beni"; d.style.margin="0 0 10px";
+      d.innerHTML=`<b>收件資料不完整</b><br>${esc(srv.msg||"請確認收件人、手機和地址")}`;
+      box.insertBefore(d,box.firstChild);
+    }
+  }
   return !Object.keys(e).length;
 }
 async function saveAddr(btn){
@@ -2179,14 +2220,33 @@ function invBody(){
   return S.inv==="tax"?{type:"tax",tax_id:S.taxId,company:S.company||undefined}
     :S.inv==="donate"?{type:"donate",donate_code:S.donate||undefined}:{type:"carrier",carrier:DB.me.carrier};
 }
+/* 訂單上的發票（後端 order.invoice）：字串照顯示；物件依類型組字 */
+function invOf(v){
+  if(!v) return "";
+  if(typeof v==="string") return v;
+  if(v.type==="carrier") return "手機載具 "+(v.carrier||"");
+  if(v.type==="donate") return "捐贈發票"+(v.donate_code?" "+v.donate_code:"");
+  if(v.type==="tax") return "統編 "+(v.tax_id||"")+(v.company?" "+v.company:"");
+  if(v.type==="member"||v.type==="paper") return v.type==="paper"?"紙本發票":"會員載具";
+  return v.text||"";
+}
+/* QA F5：付款畫面的發票要看這張對帳單的訂單，不是購物車現在的設定 */
+function stmtInvRows(t){
+  const rows=t.orders.map(oid=>{ const o=DB.orders.find(x=>x.id===oid); return {oid,inv:o?invOf(o.inv):""}; });
+  const known=rows.filter(r=>r.inv), uniq=[...new Set(known.map(r=>r.inv))];
+  if(!known.length) return `<div class="sumrow"><span>開立方式</span><span>依下單時的設定</span></div>`;
+  if(uniq.length===1&&known.length===rows.length) return `<div class="sumrow"><span>開立方式</span><span data-inv>${esc(uniq[0])}</span></div>`;
+  return rows.map(r=>`<div class="sumrow"><span class="dim" style="font-size:12px">${esc(r.oid)}</span><span data-inv>${esc(r.inv||"依下單時的設定")}</span></div>`).join("");
+}
 function invText(){ return S.inv==="carrier"?"手機載具 "+DB.me.carrier:S.inv==="donate"?"捐贈發票"+(S.donate?" "+S.donate:""):"統編 "+S.taxId+(S.company?" "+S.company:""); }
 function prefsSheet(){
   const P=PREFS||{}, inv=P.invoice||{type:"carrier",carrier:DB.me.carrier}, pk=(P.pickup&&P.pickup.type)||"cvs";
-  S._pf={payway:P.payway&&payOk(P.payway)?P.payway:(payOk("credit")?"credit":payFirst()),pick:pk,inv:inv.type||"carrier"};
+  S._pf={payway:P.payway&&payOk(P.payway)?P.payway:(payOk("credit")?"credit":payNone()?null:payFirst()),pick:pk,inv:inv.type||"carrier"};
   openSheet("結帳偏好",`
     <p class="tiny dim" style="margin-top:0;line-height:1.7">下次結帳會自動帶入，結帳時還是可以改。</p>
     <div class="h2" style="margin:10px 0 6px">付款方式</div>
-    <div class="seg" style="grid-template-columns:repeat(${payways().length},1fr)" id="pfpay">${payways().map(([k,w])=>`<button type="button" data-v="${k}" class="${S._pf.payway===k?"on":""}" onclick="pfSet('payway',this)">${w.t}</button>`).join("")}</div>
+    ${payNone()?`<p class="tiny" id="pfpayNone" style="color:var(--gold);font-weight:700;margin:0">目前店家尚未開放線上付款，付款方式請聯絡店家</p>`:""}
+    <div class="seg" style="grid-template-columns:repeat(${Math.max(1,payways().length)},1fr);${payNone()?"display:none":""}" id="pfpay">${payways().map(([k,w])=>`<button type="button" data-v="${k}" class="${S._pf.payway===k?"on":""}" onclick="pfSet('payway',this)">${w.t}</button>`).join("")}</div>
     <div class="h2" style="margin:14px 0 6px">取貨方式</div>
     <div class="seg" style="grid-template-columns:1fr 1fr" id="pfpick">
       <button type="button" data-v="cvs" class="${pk==="cvs"?"on":""}" onclick="pfSet('pick',this)">超商取貨</button>
@@ -2378,8 +2438,8 @@ function reorder(id){
 /* ---------- 物流追蹤 ---------- */
 function tracking(oid,idx){
   const o=DB.orders.find(x=>x.id===oid), s=o.splits[idx];
-  if(!s.carrier){ toast("此子單尚未出貨，出貨後會推播通知你"); return; }
-  const c=CARRIER[s.carrier];
+  if(s.step<0||(!s.carrier&&!s.carrierName&&!s.no2&&o.st<3)){ toast("此子單尚未出貨，出貨後會推播通知你"); return; }
+  const c=CARRIER[s.carrier]||{n:carrierLabel(s),url:""};
   const rows=TRACK_STEP.map((t,i)=>{
     const hit=s.trace.find(r=>r[1]===t);
     return `<div class="trackrow ${hit?"done":""} ${i===s.step?"now":""}">
@@ -2389,17 +2449,17 @@ function tracking(oid,idx){
   openSheet("物流追蹤",`
     <div class="sumbox" style="margin-top:0">
       <div class="sumrow"><span>${s.no}</span><span>${esc(s.items)}</span></div>
-      <div class="sumrow"><span>物流商</span><span>${c.n}</span></div>
+      <div class="sumrow"><span>物流商</span><span data-carrier>${esc(c.n)}</span></div>
       <div class="sumrow"><span>追蹤號碼</span>
         <span>${s.no2?`<span class="code">${esc(s.no2)}</span>
           <button class="link" style="margin-left:6px" onclick="copyText('${jsq(String(s.no2).replace(/-/g,""))}','追蹤號碼')">複製</button>`:"單號待更新"}</span></div>
       <div class="sumrow total"><span>${s.step>=4?"狀態":"預計"}</span><span>${esc(s.eta)}</span></div></div>
-    ${s.carrier!=="tcat"&&s.step>=4?`<div class="alert gold"><b>取貨提醒</b><br>
+    ${!isHomeShip(o,s)&&s.step>=4&&s.step<5?`<div class="alert gold" data-pickup-remind><b>取貨提醒</b><br>
       請於到店後 7 日內至 ${esc(o.pickup)} 取件，逾期包裹將退回。取件時出示此畫面或報手機號碼末三碼。</div>`:""}
     <div class="h2" style="margin:18px 0 10px">貨態明細</div>${rows}
     <p class="tiny dim" style="margin-top:14px;line-height:1.7">
-      貨態每 4 小時同步一次。也可至 ${c.n} 官網以追蹤號碼查詢。</p>`,
-    `<button class="btn ghost block" onclick="window.open('${c.url}','_blank')">前往 ${c.n} 官網查詢</button>`);
+      貨態每 4 小時同步一次。${c.url?`也可至 ${c.n} 官網以追蹤號碼查詢。`:"物流商與單號更新後，這裡會顯示查詢方式。"}</p>`,
+    c.url?`<button class="btn ghost block" onclick="window.open('${c.url}','_blank')">前往 ${c.n} 官網查詢</button>`:"");
 }
 
 /* ---------- 許願 ---------- */
@@ -2798,7 +2858,18 @@ function support(){
 }
 
 /* ---------- 畫面 ---------- */
+/* 截止時間：沒設（null、Invalid Date、1970）就沒有倒數 */
+function tripHasClose(){ return TRIP&&TRIP.closeAt instanceof Date&&!isNaN(TRIP.closeAt)&&TRIP.closeAt.getTime()>0; }
+function tripClosed(){ return tripHasClose()&&TRIP.closeAt.getTime()<=Date.now(); }
+/* 購物車橫幅（QA F8）：不再出現「收單剩 已截止，截止後併入下一次行程」 */
+function cartTripTxt(){
+  if(!TRIP||!TRIP.code) return "目前沒有開放中的團，新的訂單會併入下一團";
+  if(tripClosed()) return "本團已截止，新的訂單會併入下一團";
+  if(!tripHasClose()) return "";
+  return "收單剩 "+tripLeftTxt()+"，截止後併入下一次行程";
+}
 function tripLeftTxt(){
+  if(!tripHasClose()) return "";
   const d=TRIP.closeAt-new Date();
   if(d<=0) return "已截止";
   return `${Math.floor(d/864e5)} 天 ${pad(Math.floor(d/36e5)%24)}:${pad(Math.floor(d/6e4)%60)}`;
@@ -2809,9 +2880,13 @@ function tripDate(v,tail){ return String(v||"").replace(new RegExp("\\s*("+tail+
 function tripVisible(){
   if(!TRIP||!TRIP.code||SHOP.showTrip===false) return false;
   if(SHOP.showTrip===true) return true;
-  return TRIP.closeAt instanceof Date && TRIP.closeAt.getTime()>Date.now();
+  return tripHasClose() && TRIP.closeAt.getTime()>Date.now();
 }
 function tripCount(){
+  // QA F8：沒設截止時間就不顯示倒數；已截止直接寫明
+  if(!tripHasClose()||tripClosed()) return `<div class="cbox" style="flex:4" data-trip-nocount><b style="font-size:14px">${tripClosed()?"本團已截止":"開放跟團中"}</b>
+    <span>${tripClosed()?"新的訂單會併入下一團":"截止時間另行公告"}</span></div>
+    ${TRIP.joined>0?`<div class="cbox" style="flex:1.5"><b>${TRIP.joined}</b><span>人已下單</span></div>`:""}`;
   const d=TRIP.closeAt-new Date();
   const dd=Math.max(0,Math.floor(d/864e5)),hh=Math.max(0,Math.floor(d/36e5)%24),
         mm=Math.max(0,Math.floor(d/6e4)%60),ss=Math.max(0,Math.floor(d/1e3)%60);
@@ -2828,7 +2903,7 @@ function liveSoonest(list){
 }
 function vHome(){
   const unpaid=DB.stmts.filter(t=>t.pay!=="已核對");
-  const arrived=DB.orders.filter(o=>o.splits&&o.splits.some(x=>x.step>=4&&x.step<5)&&o.st===3);
+  const arrived=DB.orders.filter(o=>o.splits&&o.splits.some(x=>x.step>=4&&x.step<5&&!isHomeShip(o,x))&&o.st===3);
   const pend=S.cart.filter(l=>l.st==="pending");
   const mine=DB.orders.filter(o=>o.trip===TRIP.name).length + S.cart.length;
   const openBC=DB.broadcast.filter(b=>b.left>0&&b.deadline!=="已截止");
@@ -3007,7 +3082,7 @@ function submitText(){
   if(LOCK.has("text")) return;
   LOCK.add("text"); setTimeout(()=>LOCK.delete("text"),800);   // 連點兩下只算一次（表單送出就關掉）
   const n=$("#tn").value.trim();
-  if(!n){ toast("請輸入商品名稱"); return; }
+  if(!n){ LOCK.delete("text"); toast("請輸入商品名稱"); return; }   // QA F10：沒填名稱要能馬上再按
   const jpy=parseInt($("#tj").value||"0",10)||null;
   const q=Math.max(1,parseInt($("#tq").value||"1",10));
   const line={k:"T"+Date.now(),src:"text",ref:"TXT"+Date.now(),n,e:"✏️",jpy,
@@ -3052,23 +3127,39 @@ function skippedToast(r){
 function editLine(k){
   const l=S.cart.find(x=>x.k===k); if(!l)return;
   if(l.locked) return lockedMsg();
+  if(ocrBusy(l)) return toast("照片還在辨識中，辨識完成後再修改",2400);   // QA F11：不能用「修改」繞過確認限制
   openSheet("修改內容",`
     <div class="field"><label>商品名稱</label><input id="en" value="${esc(lineTitle(l)==="拍照下單"?"":l.n)}" placeholder="例：恐龍變色 T 恤 100cm"></div>
+    <div class="field"><label>台幣售價（單價）</label>
+      <input id="et" type="number" inputmode="numeric" value="${l.p||""}" placeholder="不確定可留空，由小幫手報價"></div>
     <div class="field"><label>日幣税込價格</label>
-      <input id="ej" type="number" inputmode="numeric" value="${l.jpy||""}" placeholder="不確定可留空，由小幫手報價"></div>
+      <input id="ej" type="number" inputmode="numeric" value="${l.jpy||""}" placeholder="知道日幣價格的話也可以填，台幣會自動換算"></div>
     <div class="field"><label>數量</label><input id="eq" type="number" value="${l.q}" min="1" inputmode="numeric"></div>
     <div class="field"><label>備註</label><input id="enote" value="${esc(l.note||"")}"></div>`,
     `<button class="btn primary block" onclick="saveLine('${k}')">儲存並確認</button>`);
 }
+/* QA F2：只改數量時，價格不能被清掉。只送有改的欄位；台幣有改就送 price_twd，日幣有改（台幣沒改）才送 jpy_taxed */
 function saveLine(k){
-  const l=S.cart.find(x=>x.k===k);
+  const l=S.cart.find(x=>x.k===k); if(!l) return;
+  if(ocrBusy(l)){ closeSheet(); return toast("照片還在辨識中，辨識完成後再修改",2400); }
   const n=$("#en").value.trim(); if(!n){toast("商品名稱不能空白");return;}
+  const num=id=>{ const v=parseInt(($("#"+id)||{}).value||"",10); return v>0?v:null; };
   const prev={n:l.n,jpy:l.jpy,p:l.p,q:l.q,note:l.note,st:l.st,conf:l.conf};
-  l.n=n; l.jpy=parseInt($("#ej").value||"0",10)||null; l.p=l.jpy?twdOf(l.jpy):null;
-  l.q=Math.max(1,parseInt($("#eq").value||"1",10)); l.note=$("#enote").value.trim();
-  l.st="confirmed"; l.conf="high"; if(CFG.mock) l.locked=true;
+  const twd=num("et"), jpy=num("ej"), q=Math.max(1,num("eq")||1), note=$("#enote").value.trim();
+  const body={cart_id:l.cid};
+  if(n!==prev.n) body.name=n;
+  if(q!==prev.q) body.qty=q;
+  if(note!==(prev.note||"")) body.note=note;
+  const twdChanged=twd!==(prev.p||null), jpyChanged=jpy!==(prev.jpy||null);
+  if(twdChanged){ body.price_twd=twd; if(jpyChanged) body.jpy_taxed=jpy; }
+  else if(jpyChanged){ body.jpy_taxed=jpy; }
+  l.n=n; l.q=q; l.note=note;
+  if(twdChanged){ l.p=twd; l.jpy=jpy; }
+  else if(jpyChanged){ l.jpy=jpy; l.p=jpy?twdOf(jpy):prev.p; }
+  if(twdChanged||jpyChanged) l.conf="high";          // 客人自己填的價格算可信
+  l.st="confirmed"; if(CFG.mock) l.locked=true;
   closeSheet(); render(); toast("已更新並確認");
-  if(l.cid) API.cartUpdate({cart_id:l.cid,name:l.n,jpy_taxed:l.jpy,qty:l.q,note:l.note})
+  if(l.cid) API.cartUpdate(body)
     .then(r=>{ if(r&&typeof r.price_twd!=="undefined"){ l.p=r.price_twd; render(); } })
     .catch(e=>{ Object.assign(l,prev); render(); toast(e&&e.code==="CART_LOCKED"?(e.message||"這筆已送採買，不能修改"):"修改沒有存到，已還原，請再試一次",2600);
       if(e&&e.code==="CART_LOCKED") refreshCart(); });
@@ -3089,8 +3180,8 @@ function vCart(){
     ${pageHead("YOUR LITTLE BASKET","購物車",`${cCount()} 件・確認好就可以結帳`)}
     <div class="alert pine" style="margin-top:0;display:flex;align-items:center;gap:9px">
       <span style="font-size:16px">✈️</span>
-      <span style="flex:1"><b>併入 ${esc(TRIP.name)}</b><br>
-        <span class="tiny">收單剩 <span id="cartClock">${tripLeftTxt()}</span>，截止後併入下一次行程</span></span></div>
+      <span style="flex:1" data-cart-trip>${TRIP&&TRIP.code&&!tripClosed()?`<b>併入 ${esc(TRIP.name)}</b>`:`<b>下一團</b>`}
+        ${cartTripTxt()?`<br><span class="tiny" id="cartClock">${esc(cartTripTxt())}</span>`:""}</span></div>
     ${pend.length?`
       <div class="alert gold"><b>${pend.length} 筆待你確認</b><br>確認後才會送給小幫手採買。</div>
       <div style="height:10px"></div>
@@ -3221,7 +3312,8 @@ function cartLine(l){
       :`<div class="row" style="margin-top:7px;gap:14px">
         ${l.st==="pending"?(ocrBusy(l)?`<button class="link" disabled data-ocr-lock="1" style="color:var(--ink-3);opacity:.55;cursor:not-allowed;white-space:nowrap">確認</button>`
           :`<button class="link" onclick="confirmLine('${l.k}')">確認</button>`):""}
-        <button class="link" style="color:var(--ink-2)" onclick="editLine('${l.k}')">修改</button>
+        ${ocrBusy(l)?`<button class="link" disabled data-edit-lock="1" style="color:var(--ink-3);opacity:.55;cursor:not-allowed">修改</button>`
+          :`<button class="link" style="color:var(--ink-2)" onclick="editLine('${l.k}')">修改</button>`}
         <button class="linkred" onclick="rmK('${l.k}')">移除</button></div>
       ${l.st==="pending"&&ocrBusy(l)?`<div class="tiny dim" style="margin-top:4px">辨識完成後才能確認</div>`:""}`}
     </div></div>`;
@@ -3504,7 +3596,8 @@ function pendSection(){
         <div class="tiny dim">× ${l.q}${l.cancel==="requested"?`・<span style="color:var(--gold);font-weight:700">取消申請審核中</span>`:l.cancel==="rejected"?`・<span style="color:var(--beni);font-weight:700">店家未同意取消</span>`:""}</div></div>
       <div class="sm" style="font-weight:800;color:var(--pine-deep)">${l.p?`NT$${nf(l.p*l.q)}`:`<span class="tiny" style="color:var(--gold)">待報價</span>`}</div></div>`).join("")}
       ${C.length>5?`<div class="tiny dim" style="padding-top:6px">還有 ${C.length-5} 項，去購物車看全部</div>`:""}</div>
-    <button class="btn primary block" style="margin-top:10px" onclick="go('cart')">去結帳</button></section>`;
+    ${C.some(l=>l.cancel!=="requested")?`<button class="btn primary block" style="margin-top:10px" onclick="go('cart')">去結帳</button>`
+      :`<p class="tiny" data-pend-allcancel style="margin:10px 0 0;color:var(--gold);font-weight:700">取消申請審核中，店家回覆後會通知你</p>`}</section>`;
 }
 /* 「現在就結帳」：店家已報價、還沒進對帳單的訂單，在進行中分頁也能直接開對帳單付款 */
 function earlyCard(){
@@ -3564,7 +3657,7 @@ function orderCard(o){
         <div class="tiny ${o.pay==="已核對"?"dim":""}" style="${o.pay==="已核對"?"":"color:var(--beni);font-weight:700"}">${o.pay}</div></div>
     </div></summary>
     <div class="obody">
-      ${!o.exception&&o.st>=1&&!o.stmt?`<div class="row" style="margin:2px 0 8px;gap:10px;align-items:center" data-early="${esc(o.id)}">
+      ${unbilled(o)?`<div class="row" style="margin:2px 0 8px;gap:10px;align-items:center" data-early="${esc(o.id)}">
         <button class="btn soft sm" onclick="earlyAsk()">結帳付款</button>
         <span class="tiny dim" style="flex:1;line-height:1.5">會把 ${unbilledOrders().length} 筆未結算的訂單一起開成一張對帳單</span></div>`:""}
       ${o.exception==="缺貨"?`<div class="alert beni"><b>這張訂單的商品現場缺貨</b><br>缺貨品項不列入對帳單，不會向你收費。有疑問可從「我的 → 轉接客服」詢問小幫手。</div>`
@@ -3581,11 +3674,15 @@ function orderCard(o){
         <div class="sm" style="font-weight:700">NT$${nf(i.p*i.q)}</div></div>`).join("")}
       <div class="sumrow" style="padding-top:8px;border-top:1px dashed var(--line);margin-top:6px">
         <span>台灣端運費</span><span>NT$${nf(o.ship)}</span></div>
-      <div class="tiny dim" style="margin-top:6px;line-height:1.8">
-        取貨：${esc(o.pickup)}${o.pickupAddr?`<br><span style="padding-left:3em">${esc(o.pickupAddr)}</span>`:""}<br>
-        ${o.recipient?`收件人：${esc(o.recipient)}<br>`:""}
-        發票：${esc(o.inv)}${o.note?`<br>備註：${esc(o.note)}`:""}
-        ${o.stmt?`<br>對帳單：${o.stmt}`:""}</div>
+      ${(()=>{ /* QA F15：沒有資料的行不顯示，不留空白的「取貨：」「發票：」 */
+        const rows=[];
+        if(o.pickup) rows.push(`取貨：${esc(o.pickup)}${o.pickupAddr?`<br><span style="padding-left:3em">${esc(o.pickupAddr)}</span>`:""}`);
+        if(o.recipient) rows.push(`收件人：${esc(o.recipient)}`);
+        if(invOf(o.inv)) rows.push(`發票：${esc(invOf(o.inv))}`);
+        if(o.note) rows.push(`備註：${esc(o.note)}`);
+        if(o.stmt) rows.push(`對帳單：${esc(o.stmt)}`);
+        return rows.length?`<div class="tiny dim" data-oinfo style="margin-top:6px;line-height:1.8">${rows.join("<br>")}</div>`:"";
+      })()}
 
       ${o.parent?`<div class="alert pine">這張是從 <b>${esc(o.parent)}</b> 拆出來先寄的部分。</div>`:""}
       ${o.shipGroup?`<div class="alert pine"><b>已排進出貨單 ${esc(o.shipGroup)}</b><br>${(()=>{const g=shipGroupOf(o.id);
@@ -3601,10 +3698,10 @@ function orderCard(o){
       ${o.splits?o.splits.map((sp,i)=>`<div class="ship ${sp.step>=0?"":"warn"}">
         <div class="between"><b class="sm">${sp.no}</b>${o.splits.length>1?`<span class="pill grey">拆單</span>`:""}</div>
         <div class="tiny dim" style="margin-top:2px">${esc(sp.items)}</div>
-        ${sp.carrier?`<div class="tiny dim">${CARRIER[sp.carrier].n}・${sp.no2?`<span class="code">${esc(sp.no2)}</span>`:"單號待更新"}</div>`:""}
+        ${sp.step>=0?`<div class="tiny dim" data-shipline>${esc(carrierLabel(sp))}${sp.carrier||sp.carrierName?`・${sp.no2?`<span class="code">${esc(sp.no2)}</span>`:"單號待更新"}`:""}</div>`:""}
         <div class="between" style="margin-top:4px">
           <span class="tiny" style="color:${sp.step>=4?"var(--pine)":"var(--gold)"};font-weight:700">${esc(sp.eta)}</span>
-          <button class="link" onclick="tracking('${o.id}',${i})">${sp.carrier?"查看物流 ›":"尚未出貨"}</button></div>
+          <button class="link" onclick="tracking('${o.id}',${i})">${sp.step>=0?"查看物流 ›":"尚未出貨"}</button></div>
       </div>`).join(""):""}
 
       <details class="fold" style="margin-top:10px" ${S.open.has(o.id+"-tl")?"open":""} ontoggle="fold('${o.id}-tl',this.open)">
@@ -3842,7 +3939,9 @@ function confirmGot(oid){
 }
 
 /* ---------- 對帳單（半月結算 + 回報末五碼） ---------- */
-function unbilledOrders(){ return DB.orders.filter(o=>!o.exception&&o.st>=1&&!o.stmt); }
+/* 已報價以上、還沒進對帳單、也還沒付款的訂單（QA F3：後台已單張收款＝已核對的不能再結帳） */
+function unbilled(o){ return !o.exception&&o.st>=1&&!o.stmt&&o.pay!=="已核對"; }
+function unbilledOrders(){ return DB.orders.filter(unbilled); }
 function vStmt(){
   const unbilled=unbilledOrders();
   const sum=unbilled.reduce((a,o)=>a+o.total,0);
@@ -3882,16 +3981,22 @@ function vStmt(){
                <b>待繳費</b>　${esc(t.vaccBank)} <span class="code">${t.vacc}</span>
                <button class="link" style="margin-left:6px" onclick="copyText('${t.vacc}','繳費帳號')">複製</button><br>
                NT$${nf(t.total)}・${esc(t.vaccDue)}內完成</div>`
-             :`<div class="alert pine" style="margin-top:10px">
-               支援信用卡、銀行轉帳<br>
+             :t.pay==="待官方確認"?`<div class="alert gold" style="margin-top:10px" data-reported="1">
+               <b>已回報，等店家核對</b><br>${t.last5?`後五碼 ${esc(t.last5)}・`:""}店家核對後會通知你，不用重複付款。</div>`
+             :payNone()?payNoneBox()
+             :`<div class="alert pine" style="margin-top:10px" data-payways>
+               ${paywaysText()}<br>
                ${INV_TXT.note}</div>`}
-           <button class="btn primary block" style="margin-top:10px" onclick="S._sid='${t.id}';payStmt('${t.id}')">
-             ${t.vacc?"改用其他方式付款":"前往付款 NT$"+nf(t.total)}</button>`}
+           ${t.pay==="待官方確認"
+             ? (payOk("credit")?`<button class="link" style="margin-top:8px" onclick="S._sid='${t.id}';S.payway='credit';payStmt('${t.id}')">改用信用卡</button>`:"")
+             : payNone()?""
+             : `<button class="btn primary block" style="margin-top:10px" onclick="S._sid='${t.id}';payStmt('${t.id}')">
+             ${t.vacc?"改用其他方式付款":"前往付款 NT$"+nf(t.total)}</button>`}`}
     </div>`).join("")}
     ${!DB.stmts.length?`<div class="empty" style="padding:40px 10px"><div style="font-size:36px">🧾</div>
       <h3>還沒有對帳單</h3><p>${stmtDaysText()?stmtDaysText()+"會":"店家結算時會"}把已確認的訂單彙整成一張對帳單。</p></div>`:""}
     <p class="tiny dim" style="text-align:center;margin:16px 0 8px;line-height:1.7">
-      同一張對帳單可包含多筆訂單，一次付清即可<br>轉帳後回報帳號後五碼，系統自動核對</p>`;
+      同一張對帳單可包含多筆訂單，一次付清即可<br>轉帳後回報帳號後五碼，店家核對後會通知你</p>`;
 }
 async function payStmt(sid){
   await freshHome();
@@ -3900,7 +4005,8 @@ async function payStmt(sid){
 function payStmtView(sid){
   S._sid=sid;
   const t=DB.stmts.find(x=>x.id===sid);
-  if(!S.payway||!payOk(S.payway)) S.payway=payOk("credit")?"credit":payFirst();
+  const reported=t.pay==="待官方確認", ways=payways().filter(([k])=>!(reported&&k==="bank"));
+  if(!S.payway||!ways.some(([k])=>k===S.payway)) S.payway=ways.length?(ways.some(([k])=>k==="credit")?"credit":ways[0][0]):payFirst();
   openSheet("付款　"+sid,`
     <div class="sumbox" style="margin-top:0">
       <div class="sumrow total" style="border-top:none;margin:0;padding:0">
@@ -3908,8 +4014,10 @@ function payStmtView(sid){
       <div class="sumrow" style="padding-top:8px"><span>包含訂單</span><span>${t.orders.length} 筆</span></div>
       <div class="sumrow"><span>付款期限</span><span>${hasPayDays()?`收到後 ${SHOP.payDeadlineDays} 天內`:"請盡快完成轉帳"}</span></div></div>
 
-    <div class="h2" style="margin:18px 0 8px">選擇付款方式</div>
-    ${payways().map(([k,w])=>`
+    ${t.pay==="待官方確認"?`<div class="alert gold" id="stmtReported" style="margin-top:12px"><b>已回報，等店家核對</b><br>${t.last5?`後五碼 ${esc(t.last5)}・`:""}店家核對後會通知你，不用重複付款。</div>`:""}
+    <div class="h2" style="margin:18px 0 8px">${t.pay==="待官方確認"?"改用其他方式付款":"選擇付款方式"}</div>
+    ${payNone()?payNoneBox():reported&&!ways.length?`<p class="tiny dim" style="margin:0">目前沒有其他付款方式，等店家核對即可。</p>`:""}
+    ${ways.map(([k,w])=>`
       <button class="payopt ${S.payway===k?"on":""}" onclick="setPayway('${k}')">
         <span class="pe">${w.e}</span>
         <span style="flex:1;text-align:left"><b>${w.t}</b><br><span class="tiny dim">${w.d}</span></span>
@@ -3917,19 +4025,25 @@ function payStmtView(sid){
 
     <div class="h2" style="margin:18px 0 8px">發票</div>
     <div class="sumbox">
-      <div class="sumrow"><span>開立方式</span><span>${esc(invText())}</span></div>
+      ${stmtInvRows(t)}
       <div class="sumrow"><span>開立時機</span><span>${INV_TXT.when}</span></div></div>
-    <button class="link" style="margin-top:8px" onclick="closeSheet();go('cart')">要改發票設定，到購物車調整</button>
+    <p class="tiny dim" style="margin:8px 2px 0">發票依下單時的設定開立</p>
 
     <div id="payzone"></div>`,
-    `<button class="btn primary block" onclick="doPay('${sid}')">
+    !ways.length?"":`<button class="btn primary block" onclick="doPay('${sid}')">
       ${S.payway==="bank"?"顯示匯款資訊":"前往付款 NT$"+nf(t.total)}</button>`);
+}
+/* 付款時帶給後端的發票：訂單上有記錄就用訂單的（全部一樣才帶），不再用購物車目前的設定 */
+function stmtInvBody(t){
+  const vs=(t&&t.orders||[]).map(oid=>{ const o=DB.orders.find(x=>x.id===oid); return o&&o.inv; });
+  if(vs.length&&vs.every(v=>v&&typeof v==="object"&&v.type)&&new Set(vs.map(v=>JSON.stringify(v))).size===1) return vs[0];
+  return null;
 }
 function setPayway(k){ S.payway=k; if(S._sid) payStmtView(S._sid); }
 async function doPay(sid){
   const t=DB.stmts.find(x=>x.id===sid), w=S.payway;
   let r;
-  try{ r=await API.payInit(sid,w,invBody()); }
+  try{ r=await API.payInit(sid,w,stmtInvBody(t)); }
   catch(e){
     // 線上付款還沒開通（金鑰未設定，或測試環境只開放店家帳號）：引導改用銀行轉帳
     if(e.code==="NOT_CONFIGURED"){ S.payway="bank"; payStmtView(sid);
@@ -4009,7 +4123,11 @@ async function doEarly(btn){
 function mergeStmt(t,r){
   const m=M.stmt(r), keys={orders:"order_ids",total:"total_amount",pay:"payment_status",last5:"last_five_matched",proof:"has_transfer_proof",
     reportedAt:"transfer_reported_at",at:"created_at",paidAt:"paid_at",payway:"payway",inv:"invoice_no",vacc:"v_account",vaccBank:"v_bank",vaccDue:"v_expire_at"};
-  Object.keys(keys).forEach(k=>{ if(r[keys[k]]!==undefined&&r[keys[k]]!==null) t[k]=m[k]; });
+  Object.keys(keys).forEach(k=>{
+    const v=r[keys[k]];
+    if(v===undefined||v===null) return;
+    if(k==="orders"&&Array.isArray(v)&&!v.length&&(t.orders||[]).length) return;   // QA F4：空陣列不覆蓋
+    t[k]=m[k]; });
   return t;
 }
 /* 銀行轉帳：回報後五碼 → 待官方確認（由後端比對入帳） */
@@ -4187,7 +4305,7 @@ function render(){
 setInterval(()=>{
   const c=$("#tripCount"); if(c)c.innerHTML=tripCount();
   const tc=$("#tripCount"); if(tc)tc.innerHTML=tripCount();
-  const cc=$("#cartClock"); if(cc)cc.textContent=tripLeftTxt();
+  const cc=$("#cartClock"); if(cc)cc.textContent=cartTripTxt();
 },1000);
 $("#phone").addEventListener("scroll",e=>$("#topbar").classList.toggle("stuck",e.target.scrollTop>6),{passive:true});
 window.addEventListener("scroll",()=>$("#topbar").classList.toggle("stuck",window.scrollY>6),{passive:true});
